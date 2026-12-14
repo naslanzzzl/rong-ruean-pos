@@ -49,7 +49,7 @@ const NAV_ITEMS: Array<{
   },
   {
     href: "/admin",
-    label: "หลังบ้าน • สมาชิก • เครื่องพิมพ์",
+    label: "หลังบ้าน & ตั้งค่า",
     icon: Settings,
     roles: ["admin"],
   },
@@ -135,6 +135,10 @@ export default function AppShell({
         ? "ครัว/บาร์"
         : "แคชเชียร์";
 
+  const displayBadgeText = session.name.includes(roleLabel)
+    ? session.name
+    : `${session.name} (${roleLabel})`;
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -147,7 +151,7 @@ export default function AppShell({
           </span>
           <div>
             <div className="brand-title">{shopName}</div>
-            <div className="brand-sub">Rong Ruean • Cafe & Bistro POS</div>
+            <div className="brand-sub">Cafe & Bistro POS</div>
           </div>
         </Link>
 
@@ -164,7 +168,7 @@ export default function AppShell({
                 href={item.href}
                 className={`nav-tab ${active ? "active" : ""}`}
               >
-                <Icon size={16} />
+                <Icon size={15} />
                 <span>{item.label}</span>
               </Link>
             );
@@ -173,15 +177,15 @@ export default function AppShell({
 
         <div className="topbar-meta">
           <span className="pp-chip" title="สถานะพร้อมเพย์">
-            <QrCode size={14} />
+            <QrCode size={13} />
             <span>{promptpayDisplay}</span>
           </span>
 
           <span
             className="badge badge-sand"
-            style={{ padding: "6px 10px", fontSize: 12 }}
+            style={{ padding: "5px 10px", fontSize: 12 }}
           >
-            {session.name} ({roleLabel})
+            {displayBadgeText}
           </span>
 
           <button
@@ -192,7 +196,7 @@ export default function AppShell({
             title="ล็อกหน้าจอหรือสลับพนักงาน"
           >
             <LogOut size={14} />
-            <span>ล็อก / สลับ PIN</span>
+            <span>สลับ PIN</span>
           </button>
         </div>
       </header>
