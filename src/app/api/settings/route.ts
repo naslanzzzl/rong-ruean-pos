@@ -1,0 +1,121 @@
+import { NextResponse } from "next/server";
+import { getCurrentStaffSession, requireStaffRole } from "@/lib/auth";
+import { getDb, getSettings } from "@/lib/db";
+import { sanitizePromptPayId } from "@/lib/promptpay";
+
+export async function GET() {
+  try {
+    const settings = getSettings();
+    const session = await getCurrentStaffSession();
+    const isAdmin = session?.role === "admin";
+
+    if (!isAdmin) {
+      return NextResponse.json({
+        settings: {
+          ...settings,
+          slipok_api_key: "",
+          easyslip_api_key: "",
+        },
+      });
+    }
+
+    return NextResponse.json({ settings });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to load settings" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PUT(request: Request) {
+  const { authorized } = await requireStaffRole(["admin"]);
+  if (!authorized) {
+    return NextResponse.json(
+      { error: "เฉพาะเจ้าของร้าน (Admin) เท่านั้นที่แก้ไขการตั้งค่าร้านได้" },
+      { status: 403 }
+    );
+  }
+
+  try {
+    const body = await request.json();
+    const current = getSettings();
+    const db = getDb();
+
+    const nextPromptPayId =
+      body.promptpay_id !== undefined
+        ? sanitizePromptPayId(String(body.promptpay_id))
+        : current.promptpay_id;
+
+    db.prepare(`
+      UPDATE settings SET
+        shop_name = ?,
+        shop_subtitle = ?,
+        address = ?,
+        phone = ?,
+        tax_id = ?,
+        vat_rate = ?,
+        service_charge_rate = ?,
+        promptpay_type = ?,
+        promptpay_id = ?,
+        promptpay_name = ?,
+        slip_provider = ?,
+        slipok_branch_id = ?,
+        slipok_api_key = ?,
+        easyslip_api_key = ?,
+        auto_approve_verified_slip = ?,
+        baht_per_point = ?,
+        point_value_baht = ?,
+        printer_mode = ?,
+        printer_paper_width = ?,
+        printer_ip = ?,
+        printer_port = ?,
+        printer_auto_cut = ?,
+        printer_cash_drawer = ?
+      WHERE id = 1
+    `).run(
+      body.shop_name ?? current.shop_name,
+      body.shop_subtitle ?? current.shop_subtitle,
+      body.address ?? current.address,
+      body.phone ?? current.phone,
+      body.tax_id ?? current.tax_id,
+      Number(body.vat_rate ?? current.vat_rate),
+      Number(body.service_charge_rate ?? current.service_charge_rate),
+      body.promptpay_type ?? current.promptpay_type,
+      nextPromptPayId || current.promptpay_id,
+      body.promptpay_name ?? current.promptpay_name,
+      body.slip_provider ?? current.slip_provider,
+      body.slipok_branch_id ?? current.slipok_branch_id,
+      body.slipok_api_key ?? current.slipok_api_key,
+      body.easyslip_api_key ?? current.easyslip_api_key,
+      body.auto_approve_verified_slip !== undefined
+        ? body.auto_approve_verified_slip
+          ? 1
+          : 0
+        : current.auto_approve_verified_slip,
+      Math.max(1, Number(body.baht_per_point ?? current.baht_per_point ?? 25)),
+      Math.max(0.1, Number(body.point_value_baht ?? current.point_value_baht ?? 1)),
+      body.printer_mode ?? current.printer_mode ?? "webusb",
+      Number(body.printer_paper_width) === 58 ? 58 : 80,
+      String(body.printer_ip ?? current.printer_ip ?? "192.168.1.200").trim(),
+      Number(body.printer_port ?? current.printer_port ?? 9100),
+      body.printer_auto_cut !== undefined
+        ? body.printer_auto_cut
+          ? 1
+          : 0
+        : current.printer_auto_cut,
+      body.printer_cash_drawer !== undefined
+        ? body.printer_cash_drawer
+          ? 1
+          : 0
+        : current.printer_cash_drawer
+    );
+
+    return NextResponse.json({ settings: getSettings() });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to update settings" },
+      { status: 500 }
+    );
+  }
+}

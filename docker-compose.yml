@@ -1,0 +1,18 @@
+services:
+  rong-ruean-pos:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: rong-ruean-pos
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - POS_AUTH_SECRET=${POS_AUTH_SECRET:-change-this-secret-key-for-rong-ruean}
+      - SLIPOK_BRANCH_ID=${SLIPOK_BRANCH_ID:-}
+      - SLIPOK_API_KEY=${SLIPOK_API_KEY:-}
+      - EASYSLIP_API_KEY=${EASYSLIP_API_KEY:-}
+    volumes:
+      - ./data:/app/data
+      - ./uploads/slips:/app/public/uploads/slips

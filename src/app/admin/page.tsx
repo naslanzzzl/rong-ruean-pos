@@ -1,0 +1,2314 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  Award,
+  BarChart3,
+  Check,
+  Database,
+  Download,
+  FileSpreadsheet,
+  KeyRound,
+  Package,
+  Plus,
+  Printer,
+  QrCode,
+  Save,
+  Settings,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+  UtensilsCrossed,
+  X,
+} from "lucide-react";
+import AppShell from "@/components/AppShell";
+import {
+  canvasToEscPosRaster,
+  printViaWebSerial,
+  printViaWebUsb,
+  renderReceiptCanvas,
+} from "@/lib/escpos-client";
+import type {
+  Category,
+  Ingredient,
+  Member,
+  MenuItem,
+  PaymentRecord,
+  PointTransaction,
+  ShopSettings,
+  StaffRole,
+  StaffUser,
+} from "@/lib/types";
+
+interface ReportPayload {
+  todayDate: string;
+  today: {
+    order_count: number;
+    revenue: number;
+    promptpay_total: number;
+    cash_total: number;
+    card_total: number;
+  };
+  allTime: {
+    order_count: number;
+    revenue: number;
+    promptpay_total: number;
+    cash_total: number;
+  };
+  members?: {
+    member_count: number;
+    total_active_points: number;
+  };
+  dailySeries: Array<{
+    day: string;
+    orders: number;
+    revenue: number;
+    promptpay: number;
+  }>;
+  topItems: Array<{
+    item_name: string;
+    station: string;
+    total_qty: number;
+    total_sales: number;
+  }>;
+  lowStock: Ingredient[];
+  recentPayments: Array<
+    PaymentRecord & { order_no: string; table_code?: string | null }
+  >;
+  pendingVerificationCount: number;
+}
+
+const IMAGE_PRESETS = [
+  { label: "ไอซ์ ลาเต้", url: "/images/menu/iced-latte.jpg" },
+  { label: "ยูซุ เอสเพรสโซ่", url: "/images/menu/yuzu-espresso.jpg" },
+  { label: "มัทฉะ ลาเต้", url: "/images/menu/matcha-latte.jpg" },
+  { label: "ชาไทย", url: "/images/menu/thai-tea.jpg" },
+  { label: "ครัวซองต์", url: "/images/menu/croissant.jpg" },
+  { label: "บาสก์ ชีสเค้ก", url: "/images/menu/basque-cheesecake.jpg" },
+  { label: "ข้าวกะเพรา", url: "/images/menu/pad-krapow.jpg" },
+  { label: "ข้าวหน้าแซลมอน", url: "/images/menu/salmon-rice.jpg" },
+  { label: "พาสต้าทรัฟเฟิล", url: "/images/menu/truffle-pasta.jpg" },
+  { label: "ต้มยำกุ้ง", url: "/images/menu/tom-yum-shrimp.jpg" },
+];
+
+export default function AdminPage() {
+  const [tab, setTab] = useState<
+    "reports" | "members" | "staff" | "menu" | "inventory" | "settings"
+  >("reports");
+
+  const [report, setReport] = useState<ReportPayload | null>(null);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [pointHistory, setPointHistory] = useState<PointTransaction[]>([]);
+  const [staffUsers, setStaffUsers] = useState<StaffUser[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [ingredients, setIngredients] = useState<Ingredient[]>([]);
+  const [settings, setSettings] = useState<ShopSettings | null>(null);
+  const [previewQr, setPreviewQr] = useState<{
+    qrDataUrl: string;
+    promptpayDisplay: string;
+  } | null>(null);
+
+  const [toast, setToast] = useState<string | null>(null);
+  const [printerTestPreview, setPrinterTestPreview] = useState<string | null>(
+    null
+  );
+
+  // Export date filter state
+  const [exportFrom, setExportFrom] = useState("");
+  const [exportTo, setExportTo] = useState("");
+
+  // Staff PIN management state
+  const [stName, setStName] = useState("");
+  const [stRole, setStRole] = useState<StaffRole>("cashier");
+  const [stPin, setStPin] = useState("");
+  const [pinDrafts, setPinDrafts] = useState<Record<number, string>>({});
+
+  // Member form state
+  const [memPhone, setMemPhone] = useState("");
+  const [memName, setMemName] = useState("");
+  const [memWelcome, setMemWelcome] = useState("10");
+
+  // New menu modal state
+  const [showAddMenu, setShowAddMenu] = useState(false);
+  const [mName, setMName] = useState("");
+  const [mNameEn, setMNameEn] = useState("");
+  const [mDesc, setMDesc] = useState("");
+  const [mPrice, setMPrice] = useState("95");
+  const [mCat, setMCat] = useState("1");
+  const [mStation, setMStation] = useState<"bar" | "kitchen">("bar");
+  const [mImage, setMImage] = useState(IMAGE_PRESETS[0].url);
+
+  // New ingredient form state
+  const [iName, setIName] = useState("");
+  const [iUnit, setIUnit] = useState("กรัม");
+  const [iQty, setIQty] = useState("1000");
+  const [iMin, setIMin] = useState("200");
+  const [iCost, setICost] = useState("0.5");
+  const [iCat, setICat] = useState("บาร์กาแฟ");
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3200);
+  };
+
+  const loadAll = useCallback(async () => {
+    const [rRes, memRes, stRes, mRes, iRes, sRes] = await Promise.all([
+      fetch("/api/reports"),
+      fetch("/api/members?history=1"),
+      fetch("/api/staff"),
+      fetch("/api/menu?all=1"),
+      fetch("/api/inventory"),
+      fetch("/api/settings"),
+    ]);
+    const [rData, memData, stData, mData, iData, sData] = await Promise.all([
+      rRes.json(),
+      memRes.json(),
+      stRes.json(),
+      mRes.json(),
+      iRes.json(),
+      sRes.json(),
+    ]);
+    if (rData.today) setReport(rData);
+    if (memData.members) setMembers(memData.members);
+    if (memData.transactions) setPointHistory(memData.transactions);
+    if (stData.staff) setStaffUsers(stData.staff);
+    if (mData.categories) {
+      setCategories(mData.categories);
+      if (mData.categories.length > 0) setMCat(String(mData.categories[0].id));
+    }
+    if (mData.items) setMenuItems(mData.items);
+    if (iData.ingredients) setIngredients(iData.ingredients);
+    if (sData.settings) setSettings(sData.settings);
+  }, []);
+
+  const handleCreateStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch("/api/staff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: stName, role: stRole, pin: stPin }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "เพิ่มพนักงานไม่สำเร็จ");
+      return;
+    }
+    setStName("");
+    setStPin("");
+    showToast("เพิ่มบัญชีพนักงานและตั้งรหัส PIN เรียบร้อย");
+    await loadAll();
+  };
+
+  const handleResetStaffPin = async (staffId: number) => {
+    const newPin = (pinDrafts[staffId] || "").trim();
+    if (newPin.length < 4) {
+      showToast("กรุณากรอกรหัส PIN ใหม่อย่างน้อย 4 หลัก");
+      return;
+    }
+    const res = await fetch(`/api/staff/${staffId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: newPin }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "เปลี่ยน PIN ไม่สำเร็จ");
+      return;
+    }
+    setPinDrafts((prev) => ({ ...prev, [staffId]: "" }));
+    showToast("เปลี่ยนรหัส PIN เรียบร้อยแล้ว");
+    await loadAll();
+  };
+
+  const handleToggleStaffActive = async (st: StaffUser) => {
+    const res = await fetch(`/api/staff/${st.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_active: !st.is_active }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "เปลี่ยนสถานะไม่สำเร็จ");
+      return;
+    }
+    await loadAll();
+  };
+
+  const handleDeleteStaff = async (staffId: number) => {
+    const res = await fetch(`/api/staff/${staffId}`, { method: "DELETE" });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "ลบพนักงานไม่สำเร็จ");
+      return;
+    }
+    showToast("ลบบัญชีพนักงานแล้ว");
+    await loadAll();
+  };
+
+  const buildExportUrl = (type: "orders" | "items" | "members") => {
+    const params = new URLSearchParams({ type });
+    if (exportFrom) params.set("from", exportFrom);
+    if (exportTo) params.set("to", exportTo);
+    return `/api/admin/export?${params.toString()}`;
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  // Live PromptPay QR preview whenever settings promptpay fields change
+  useEffect(() => {
+    if (!settings?.promptpay_id) return;
+    let active = true;
+    fetch("/api/promptpay/qr", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        promptpayId: settings.promptpay_id,
+        promptpayType: settings.promptpay_type,
+        accountName: settings.promptpay_name,
+        amount: 100,
+      }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (active && data.qrDataUrl) setPreviewQr(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [
+    settings?.promptpay_id,
+    settings?.promptpay_type,
+    settings?.promptpay_name,
+  ]);
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settings) return;
+    const res = await fetch("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settings),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setSettings(data.settings);
+      showToast(
+        "บันทึกการตั้งค่าร้าน โรงเรือน พร้อมเพย์ สมาชิก และเครื่องพิมพ์ ESC/POS แล้ว"
+      );
+    }
+  };
+
+  const handleCreateMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch("/api/members", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        phone: memPhone,
+        name: memName,
+        welcome_points: Number(memWelcome || 0),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "เพิ่มสมาชิกไม่สำเร็จ");
+      return;
+    }
+    setMemPhone("");
+    setMemName("");
+    showToast(`เพิ่มสมาชิก ${data.member.name} เรียบร้อย`);
+    await loadAll();
+  };
+
+  const handleAdjustMemberPoints = async (memberId: number, delta: number) => {
+    const res = await fetch(`/api/members/${memberId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ points_delta: delta }),
+    });
+    if (res.ok) {
+      showToast(
+        delta > 0 ? `เพิ่มแต้ม +${delta} แต้มแล้ว` : `ปรับลด ${delta} แต้มแล้ว`
+      );
+      await loadAll();
+    }
+  };
+
+  const handleDeleteMember = async (memberId: number) => {
+    await fetch(`/api/members/${memberId}`, { method: "DELETE" });
+    showToast("ลบข้อมูลสมาชิกแล้ว");
+    await loadAll();
+  };
+
+  const handleTestEscPosPrinter = async () => {
+    if (!settings) return;
+    const canvas = renderReceiptCanvas({ settings, isTestPrint: true });
+    setPrinterTestPreview(canvas.toDataURL("image/png"));
+
+    const raster = canvasToEscPosRaster(
+      canvas,
+      Boolean(settings.printer_auto_cut),
+      Boolean(settings.printer_cash_drawer)
+    );
+
+    try {
+      if (settings.printer_mode === "browser") {
+        window.print();
+        showToast("เปิดหน้าต่างพิมพ์ทดสอบผ่านเบราว์เซอร์แล้ว");
+      } else if (settings.printer_mode === "webusb") {
+        await printViaWebUsb(raster);
+        showToast(`ส่งคำสั่งทดสอบ WebUSB (${raster.length} bytes) สำเร็จ`);
+      } else if (settings.printer_mode === "webserial") {
+        await printViaWebSerial(raster);
+        showToast(`ส่งคำสั่งทดสอบ WebSerial (${raster.length} bytes) สำเร็จ`);
+      } else if (settings.printer_mode === "network") {
+        let bin = "";
+        for (let i = 0; i < raster.length; i++) {
+          bin += String.fromCharCode(raster[i]);
+        }
+        const res = await fetch("/api/printer/escpos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "send_network",
+            testPrint: true,
+            printer_ip: settings.printer_ip,
+            printer_port: settings.printer_port,
+            printer_paper_width: settings.printer_paper_width,
+            rawBase64: btoa(bin),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        showToast(data.message);
+      }
+    } catch (err) {
+      showToast(
+        `สร้างพรีวิว ESC/POS (${raster.length.toLocaleString()} bytes) แล้ว — ${
+          err instanceof Error ? err.message : "ยังไม่ได้ต่อเครื่องพิมพ์"
+        }`
+      );
+    }
+  };
+
+  const handleDownloadTestEscPosBin = async () => {
+    if (!settings) return;
+    const res = await fetch("/api/printer/escpos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "generate",
+        testPrint: true,
+        printer_paper_width: settings.printer_paper_width,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok && data.base64) {
+      const binStr = atob(data.base64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+      const blob = new Blob([bytes], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `rong-ruean-test-${settings.printer_paper_width}mm.escpos.bin`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`ดาวน์โหลดไฟล์ทดสอบ ESC/POS (${data.byteLength} bytes) แล้ว`);
+    }
+  };
+
+  const handleAddMenu = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch("/api/menu", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: mName,
+        name_en: mNameEn,
+        description: mDesc,
+        price: Number(mPrice),
+        category_id: Number(mCat),
+        station: mStation,
+        image_url: mImage,
+        option_groups:
+          mStation === "bar"
+            ? [
+                {
+                  id: "sweetness",
+                  name: "ระดับความหวาน",
+                  required: true,
+                  choices: [
+                    { label: "หวานปกติ 100%", priceDelta: 0 },
+                    { label: "หวานน้อย 50%", priceDelta: 0 },
+                    { label: "ไม่หวาน 0%", priceDelta: 0 },
+                  ],
+                },
+              ]
+            : [],
+      }),
+    });
+    if (res.ok) {
+      setShowAddMenu(false);
+      setMName("");
+      setMNameEn("");
+      setMDesc("");
+      showToast("เพิ่มเมนูใหม่เรียบร้อย");
+      await loadAll();
+    }
+  };
+
+  const toggleMenuAvailability = async (item: MenuItem) => {
+    await fetch(`/api/menu/${item.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_available: !item.is_available }),
+    });
+    await loadAll();
+  };
+
+  const deleteMenuItem = async (id: number) => {
+    await fetch(`/api/menu/${id}`, { method: "DELETE" });
+    showToast("ลบเมนูแล้ว");
+    await loadAll();
+  };
+
+  const adjustStock = async (id: number, delta: number) => {
+    await fetch(`/api/inventory/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ delta }),
+    });
+    await loadAll();
+  };
+
+  const handleAddIngredient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!iName.trim()) return;
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: iName,
+        unit: iUnit,
+        stock_qty: Number(iQty),
+        min_stock_qty: Number(iMin),
+        cost_per_unit: Number(iCost),
+        category: iCat,
+      }),
+    });
+    if (res.ok) {
+      setIName("");
+      showToast("เพิ่มวัตถุดิบเข้าคลังแล้ว");
+      await loadAll();
+    }
+  };
+
+  const handleSlipReview = async (
+    paymentId: number,
+    action: "approve" | "reject"
+  ) => {
+    await fetch("/api/payments/verify-slip", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paymentId, action }),
+    });
+    showToast(
+      action === "approve" ? "อนุมัติสลิปและปิดบิลแล้ว" : "ปฏิเสธสลิปแล้ว"
+    );
+    await loadAll();
+  };
+
+  const maxDailyRev = Math.max(
+    1,
+    ...(report?.dailySeries.map((d) => d.revenue) || [1])
+  );
+
+  return (
+    <AppShell
+      shopName={settings?.shop_name}
+      promptpayDisplay={
+        settings ? `PromptPay: ${settings.promptpay_id}` : undefined
+      }
+    >
+      {toast && (
+        <div
+          style={{
+            position: "fixed",
+            bottom: 20,
+            right: 20,
+            zIndex: 90,
+            background: "var(--bg-espresso)",
+            color: "#fff",
+            padding: "12px 18px",
+            borderRadius: 10,
+            boxShadow: "var(--shadow-lg)",
+            fontSize: 14,
+          }}
+        >
+          {toast}
+        </div>
+      )}
+
+      <div className="page-header">
+        <div>
+          <h1>หลังบ้านจัดการร้าน • {settings?.shop_name || "โรงเรือน"}</h1>
+          <p>
+            ยอดขายรายวัน ระบบสมาชิกสะสมแต้ม จัดการเมนู สต็อกวัตถุดิบ พร้อมเพย์ และเครื่องพิมพ์ความร้อน ESC/POS
+          </p>
+        </div>
+
+        <div className="category-pills">
+          <button
+            type="button"
+            id="admin-tab-reports"
+            className={`cat-pill ${tab === "reports" ? "active" : ""}`}
+            onClick={() => setTab("reports")}
+          >
+            <BarChart3
+              size={14}
+              style={{ verticalAlign: "middle", marginRight: 5 }}
+            />
+            รายงานยอดขาย
+          </button>
+          <button
+            type="button"
+            id="admin-tab-members"
+            className={`cat-pill ${tab === "members" ? "active" : ""}`}
+            onClick={() => setTab("members")}
+          >
+            <Award
+              size={14}
+              style={{ verticalAlign: "middle", marginRight: 5 }}
+            />
+            สมาชิกสะสมแต้ม ({members.length})
+          </button>
+          <button
+            type="button"
+            id="admin-tab-staff"
+            className={`cat-pill ${tab === "staff" ? "active" : ""}`}
+            onClick={() => setTab("staff")}
+          >
+            <KeyRound
+              size={14}
+              style={{ verticalAlign: "middle", marginRight: 5 }}
+            />
+            พนักงาน & รหัส PIN ({staffUsers.length})
+          </button>
+          <button
+            type="button"
+            id="admin-tab-menu"
+            className={`cat-pill ${tab === "menu" ? "active" : ""}`}
+            onClick={() => setTab("menu")}
+          >
+            <UtensilsCrossed
+              size={14}
+              style={{ verticalAlign: "middle", marginRight: 5 }}
+            />
+            จัดการเมนู ({menuItems.length})
+          </button>
+          <button
+            type="button"
+            id="admin-tab-inventory"
+            className={`cat-pill ${tab === "inventory" ? "active" : ""}`}
+            onClick={() => setTab("inventory")}
+          >
+            <Package
+              size={14}
+              style={{ verticalAlign: "middle", marginRight: 5 }}
+            />
+            สต็อกวัตถุดิบ
+            {report && report.lowStock.length > 0
+              ? ` (${report.lowStock.length} ใกล้หมด)`
+              : ""}
+          </button>
+          <button
+            type="button"
+            id="admin-tab-settings"
+            className={`cat-pill ${tab === "settings" ? "active" : ""}`}
+            onClick={() => setTab("settings")}
+          >
+            <Settings
+              size={14}
+              style={{ verticalAlign: "middle", marginRight: 5 }}
+            />
+            พร้อมเพย์ & เครื่องพิมพ์ ESC/POS
+          </button>
+        </div>
+      </div>
+
+      {/* ==================== TAB 1: REPORTS ==================== */}
+      {tab === "reports" && report && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          {/* Export Excel/CSV & SQLite Database Backup Toolbar */}
+          <div
+            className="card card-pad"
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "flex-end",
+              justifyContent: "space-between",
+              gap: 14,
+              background: "#fcfaf6",
+            }}
+          >
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end" }}>
+              <div className="field" style={{ width: 155 }}>
+                <label>ตั้งแต่วันที่ (ตัวเลือก)</label>
+                <input
+                  type="date"
+                  className="input mono"
+                  value={exportFrom}
+                  onChange={(e) => setExportFrom(e.target.value)}
+                />
+              </div>
+              <div className="field" style={{ width: 155 }}>
+                <label>ถึงวันที่ (ตัวเลือก)</label>
+                <input
+                  type="date"
+                  className="input mono"
+                  value={exportTo}
+                  onChange={(e) => setExportTo(e.target.value)}
+                />
+              </div>
+              <a
+                id="export-orders-csv-btn"
+                href={buildExportUrl("orders")}
+                className="btn btn-matcha"
+              >
+                <FileSpreadsheet size={15} />
+                Export ยอดขายรายบิล (Excel/CSV)
+              </a>
+              <a
+                id="export-items-csv-btn"
+                href={buildExportUrl("items")}
+                className="btn btn-secondary"
+              >
+                <FileSpreadsheet size={15} />
+                Export ยอดขายรายเมนู (CSV)
+              </a>
+              <a
+                id="export-members-csv-btn"
+                href={buildExportUrl("members")}
+                className="btn btn-secondary"
+              >
+                <Download size={15} />
+                Export สมาชิก (CSV)
+              </a>
+            </div>
+
+            <a
+              id="download-db-backup-btn"
+              href="/api/admin/backup"
+              className="btn btn-espresso"
+              title="สำรองข้อมูลทั้งหมดของร้านเป็นไฟล์ SQLite ก้อนเดียว"
+            >
+              <Database size={15} />
+              ดาวน์โหลด Backup ฐานข้อมูล (.sqlite)
+            </a>
+          </div>
+
+          <div className="kpi-grid">
+            <div className="card kpi-card">
+              <div className="kpi-label">ยอดขายวันนี้ ({report.todayDate})</div>
+              <div
+                className="kpi-value mono"
+                style={{ color: "var(--accent)" }}
+              >
+                ฿
+                {report.today.revenue.toLocaleString("th-TH", {
+                  minimumFractionDigits: 2,
+                })}
+              </div>
+              <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                {report.today.order_count} บิลที่ชำระแล้ว
+              </div>
+            </div>
+
+            <div className="card kpi-card">
+              <div className="kpi-label">รับเงินพร้อมเพย์วันนี้</div>
+              <div
+                className="kpi-value mono"
+                style={{ color: "var(--promptpay-navy)" }}
+              >
+                ฿
+                {report.today.promptpay_total.toLocaleString("th-TH", {
+                  minimumFractionDigits: 2,
+                })}
+              </div>
+              <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                เงินสดวันนี้ ฿
+                {report.today.cash_total.toLocaleString("th-TH", {
+                  minimumFractionDigits: 2,
+                })}
+              </div>
+            </div>
+
+            <div className="card kpi-card">
+              <div className="kpi-label">สมาชิกสะสมแต้ม โรงเรือน</div>
+              <div
+                className="kpi-value mono"
+                style={{ color: "var(--matcha)" }}
+              >
+                {(report.members?.member_count ?? members.length).toLocaleString(
+                  "th-TH"
+                )}{" "}
+                ท่าน
+              </div>
+              <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                แต้มคงเหลือในระบบ{" "}
+                {(report.members?.total_active_points ?? 0).toLocaleString(
+                  "th-TH"
+                )}{" "}
+                แต้ม
+              </div>
+            </div>
+
+            <div className="card kpi-card">
+              <div className="kpi-label">แจ้งเตือนสต็อกใกล้หมด</div>
+              <div
+                className="kpi-value mono"
+                style={{
+                  color:
+                    report.lowStock.length > 0
+                      ? "var(--crimson)"
+                      : "var(--matcha)",
+                }}
+              >
+                {report.lowStock.length} รายการ
+              </div>
+              <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                {report.lowStock.length > 0
+                  ? report.lowStock
+                      .map((i) => i.name)
+                      .slice(0, 2)
+                      .join(", ")
+                  : "วัตถุดิบเพียงพอทุกรายการ"}
+              </div>
+            </div>
+          </div>
+
+          <div className="admin-grid-2">
+            <div className="card card-pad">
+              <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 4 }}>
+                แนวโน้มยอดขายรายวัน (ล่าสุด 7 วัน)
+              </h2>
+              <p style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                อัปเดตอัตโนมัติจากบิลที่ปิดการชำระเงินแล้ว
+              </p>
+              <div className="bar-chart">
+                {report.dailySeries.map((d) => {
+                  const pct = Math.max(
+                    8,
+                    Math.round((d.revenue / maxDailyRev) * 100)
+                  );
+                  return (
+                    <div key={d.day} className="bar-col">
+                      <span
+                        className="mono"
+                        style={{ fontSize: 11, color: "var(--ink-secondary)" }}
+                      >
+                        ฿{Math.round(d.revenue).toLocaleString("th-TH")}
+                      </span>
+                      <div className="bar-fill" style={{ height: `${pct}%` }} />
+                      <span
+                        className="mono"
+                        style={{ fontSize: 11, color: "var(--ink-muted)" }}
+                      >
+                        {d.day.slice(5)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="card card-pad">
+              <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 12 }}>
+                เมนูขายดีอันดับต้นๆ
+              </h2>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {report.topItems.map((it, idx) => (
+                  <div
+                    key={it.item_name}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      paddingBottom: 8,
+                      borderBottom: "1px dashed var(--border-soft)",
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>
+                        {idx + 1}. {it.item_name}
+                      </div>
+                      <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                        ขายแล้ว {it.total_qty} รายการ (
+                        {it.station === "kitchen" ? "ครัว" : "บาร์น้ำ"})
+                      </div>
+                    </div>
+                    <span
+                      className="mono"
+                      style={{ fontWeight: 700, color: "var(--accent)" }}
+                    >
+                      ฿{it.total_sales.toLocaleString("th-TH")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Payment & PromptPay Slip Audit Table */}
+          <div className="card card-pad">
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: 12,
+              }}
+            >
+              <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+                ประวัติการรับเงิน & ตรวจสลิปพร้อมเพย์ล่าสุด (รวมรายการแยกบิล)
+              </h2>
+              {report.pendingVerificationCount > 0 && (
+                <span className="badge badge-amber">
+                  รอพนักงานตรวจสลิป {report.pendingVerificationCount} รายการ
+                </span>
+              )}
+            </div>
+
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>เวลา</th>
+                    <th>เลขที่บิล</th>
+                    <th>ช่องทาง</th>
+                    <th>ยอดเงิน</th>
+                    <th>ผู้โอน / Ref</th>
+                    <th>สถานะตรวจสลิป</th>
+                    <th>จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.recentPayments.map((p) => (
+                    <tr key={p.id}>
+                      <td className="mono" style={{ fontSize: 12 }}>
+                        {p.created_at}
+                      </td>
+                      <td className="mono">
+                        {p.order_no} {p.table_code ? `(${p.table_code})` : ""}
+                      </td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            p.method === "promptpay"
+                              ? "badge-navy"
+                              : "badge-sand"
+                          }`}
+                        >
+                          {p.method === "promptpay"
+                            ? "PromptPay"
+                            : p.method === "cash"
+                              ? "เงินสด"
+                              : "บัตร"}
+                        </span>
+                      </td>
+                      <td className="mono" style={{ fontWeight: 600 }}>
+                        ฿
+                        {p.amount.toLocaleString("th-TH", {
+                          minimumFractionDigits: 2,
+                        })}
+                      </td>
+                      <td style={{ fontSize: 12 }}>
+                        {p.verified_sender || "-"}
+                        {p.slip_ref && (
+                          <div
+                            className="mono"
+                            style={{ fontSize: 11, color: "var(--ink-muted)" }}
+                          >
+                            {p.slip_ref}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            p.verification_status === "verified" ||
+                            p.verification_status === "manual_approved"
+                              ? "badge-matcha"
+                              : p.verification_status === "pending"
+                                ? "badge-amber"
+                                : "badge-crimson"
+                          }`}
+                        >
+                          {p.verification_status === "verified"
+                            ? "ตรวจผ่านอัตโนมัติ"
+                            : p.verification_status === "manual_approved"
+                              ? "ยืนยันโดยพนักงาน"
+                              : p.verification_status === "pending"
+                                ? "รอตรวจสอบ"
+                                : "ไม่ผ่าน"}
+                        </span>
+                      </td>
+                      <td>
+                        {p.verification_status === "pending" && (
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn btn-matcha btn-sm"
+                              onClick={() => handleSlipReview(p.id, "approve")}
+                            >
+                              <Check size={13} />
+                              อนุมัติ
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => handleSlipReview(p.id, "reject")}
+                            >
+                              ปฏิเสธ
+                            </button>
+                          </div>
+                        )}
+                        {p.slip_image_path && (
+                          <a
+                            href={p.slip_image_path}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn btn-ghost btn-sm"
+                          >
+                            ดูสลิป
+                          </a>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 2: MEMBERS LOYALTY ==================== */}
+      {tab === "members" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {settings && (
+            <form
+              className="card card-pad"
+              onSubmit={handleSaveSettings}
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 14,
+                alignItems: "flex-end",
+                justifyContent: "space-between",
+              }}
+            >
+              <div>
+                <h2 style={{ fontSize: 15, fontWeight: 600 }}>
+                  กติกาการสะสมแต้ม & แลกส่วนลด • โรงเรือน
+                </h2>
+                <p style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                  เลื่อนระดับอัตโนมัติ: Member (&lt;฿2,000) • Gold (≥฿2,000) • VIP (≥฿5,000)
+                </p>
+              </div>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+                <div className="field" style={{ width: 170 }}>
+                  <label>ยอดซื้อต่อ 1 แต้ม (บาท)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    className="input mono"
+                    value={settings.baht_per_point}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        baht_per_point: Number(e.target.value),
+                      })
+                    }
+                  />
+                </div>
+                <div className="field" style={{ width: 170 }}>
+                  <label>มูลค่าส่วนลดต่อ 1 แต้ม (บาท)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0.5"
+                    className="input mono"
+                    value={settings.point_value_baht}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        point_value_baht: Number(e.target.value),
+                      })
+                    }
+                  />
+                </div>
+                <button type="submit" className="btn btn-espresso">
+                  <Save size={15} />
+                  บันทึกกติกาแต้ม
+                </button>
+              </div>
+            </form>
+          )}
+
+          <form className="card card-pad" onSubmit={handleCreateMember}>
+            <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 12 }}>
+              ลงทะเบียนสมาชิกใหม่
+            </h2>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                gap: 10,
+                alignItems: "end",
+              }}
+            >
+              <div className="field">
+                <label>เบอร์โทรศัพท์ *</label>
+                <input
+                  required
+                  className="input mono"
+                  value={memPhone}
+                  onChange={(e) => setMemPhone(e.target.value)}
+                  placeholder="0891234567"
+                />
+              </div>
+              <div className="field">
+                <label>ชื่อสมาชิก *</label>
+                <input
+                  required
+                  className="input"
+                  value={memName}
+                  onChange={(e) => setMemName(e.target.value)}
+                  placeholder="เช่น คุณกานต์พิชชา"
+                />
+              </div>
+              <div className="field">
+                <label>แต้มต้อนรับเริ่มต้น</label>
+                <input
+                  type="number"
+                  min="0"
+                  className="input mono"
+                  value={memWelcome}
+                  onChange={(e) => setMemWelcome(e.target.value)}
+                />
+              </div>
+              <button type="submit" className="btn btn-matcha">
+                <UserPlus size={15} />
+                สมัครสมาชิกใหม่
+              </button>
+            </div>
+          </form>
+
+          <div className="admin-grid-2">
+            <div className="card card-pad">
+              <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 12 }}>
+                รายชื่อสมาชิกทั้งหมด ({members.length})
+              </h2>
+              <div className="data-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>สมาชิก</th>
+                      <th>ระดับ</th>
+                      <th>แต้มคงเหลือ</th>
+                      <th>ยอดซื้อสะสม</th>
+                      <th>ปรับแต้ม / ลบ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {members.map((mem) => (
+                      <tr key={mem.id}>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{mem.name}</div>
+                          <div
+                            className="mono"
+                            style={{ fontSize: 12, color: "var(--ink-muted)" }}
+                          >
+                            {mem.phone} • มา {mem.visit_count} ครั้ง
+                          </div>
+                        </td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              mem.tier === "VIP"
+                                ? "badge-crimson"
+                                : mem.tier === "Gold"
+                                  ? "badge-amber"
+                                  : "badge-sand"
+                            }`}
+                          >
+                            {mem.tier}
+                          </span>
+                        </td>
+                        <td
+                          className="mono"
+                          style={{
+                            fontWeight: 700,
+                            color: "var(--matcha)",
+                            fontSize: 15,
+                          }}
+                        >
+                          {mem.points.toLocaleString("th-TH")} แต้ม
+                        </td>
+                        <td className="mono">
+                          ฿
+                          {mem.total_spent.toLocaleString("th-TH", {
+                            minimumFractionDigits: 2,
+                          })}
+                        </td>
+                        <td>
+                          <div style={{ display: "flex", gap: 5 }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm mono"
+                              onClick={() =>
+                                handleAdjustMemberPoints(mem.id, 10)
+                              }
+                            >
+                              +10
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm mono"
+                              onClick={() =>
+                                handleAdjustMemberPoints(mem.id, -10)
+                              }
+                            >
+                              -10
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => handleDeleteMember(mem.id)}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="card card-pad">
+              <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 12 }}>
+                ความเคลื่อนไหวแต้มล่าสุด
+              </h2>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {pointHistory.map((pt) => (
+                  <div
+                    key={pt.id}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      paddingBottom: 8,
+                      borderBottom: "1px dashed var(--border-soft)",
+                      fontSize: 13,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600 }}>
+                        {pt.member_name} ({pt.member_phone})
+                      </div>
+                      <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                        {pt.note}
+                      </div>
+                      <div
+                        className="mono"
+                        style={{ fontSize: 11, color: "var(--ink-muted)" }}
+                      >
+                        {pt.created_at}
+                      </div>
+                    </div>
+                    <span
+                      className="mono"
+                      style={{
+                        fontWeight: 700,
+                        color:
+                          pt.points >= 0 ? "var(--matcha)" : "var(--crimson)",
+                      }}
+                    >
+                      {pt.points >= 0 ? `+${pt.points}` : pt.points} แต้ม
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 3: MENU MANAGEMENT ==================== */}
+      {tab === "menu" && (
+        <div className="card card-pad">
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              marginBottom: 14,
+            }}
+          >
+            <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+              รายการอาหารและเครื่องดื่มทั้งหมด
+            </h2>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowAddMenu(true)}
+            >
+              <Plus size={16} />
+              เพิ่มเมนูใหม่
+            </button>
+          </div>
+
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>รูป</th>
+                  <th>ชื่อเมนู</th>
+                  <th>หมวดหมู่</th>
+                  <th>สเตชั่น</th>
+                  <th>ราคา</th>
+                  <th>สถานะขาย</th>
+                  <th>ลบ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {menuItems.map((m) => (
+                  <tr key={m.id}>
+                    <td>
+                      <img
+                        src={m.image_url}
+                        alt={m.name}
+                        style={{
+                          width: 52,
+                          height: 40,
+                          objectFit: "cover",
+                          borderRadius: 6,
+                        }}
+                      />
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{m.name}</div>
+                      <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                        {m.name_en}
+                      </div>
+                    </td>
+                    <td>{m.category_name}</td>
+                    <td>
+                      <span className="badge badge-sand">
+                        {m.station === "kitchen"
+                          ? "ครัวอาหาร"
+                          : "บาร์เครื่องดื่ม"}
+                      </span>
+                    </td>
+                    <td className="mono" style={{ fontWeight: 600 }}>
+                      ฿{m.price.toLocaleString("th-TH")}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${
+                          m.is_available ? "btn-matcha" : "btn-secondary"
+                        }`}
+                        onClick={() => toggleMenuAvailability(m)}
+                      >
+                        {m.is_available ? "พร้อมขาย" : "หมดชั่วคราว"}
+                      </button>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => deleteMenuItem(m.id)}
+                        aria-label="ลบเมนู"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 4: INVENTORY ==================== */}
+      {tab === "inventory" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <form className="card card-pad" onSubmit={handleAddIngredient}>
+            <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 12 }}>
+              เพิ่มวัตถุดิบเข้าคลัง (ตัดสต็อกอัตโนมัติเมื่อมีการสั่งเมนูที่ผูกสูตร)
+            </h2>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+                gap: 10,
+                alignItems: "end",
+              }}
+            >
+              <div className="field">
+                <label>ชื่อวัตถุดิบ</label>
+                <input
+                  required
+                  className="input"
+                  value={iName}
+                  onChange={(e) => setIName(e.target.value)}
+                  placeholder="เช่น นมโอ๊ต Oatside"
+                />
+              </div>
+              <div className="field">
+                <label>หมวด</label>
+                <select
+                  className="select"
+                  value={iCat}
+                  onChange={(e) => setICat(e.target.value)}
+                >
+                  <option value="บาร์กาแฟ">บาร์กาแฟ</option>
+                  <option value="วัตถุดิบครัว">วัตถุดิบครัว</option>
+                  <option value="เบเกอรี่">เบเกอรี่</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>คงเหลือ</label>
+                <input
+                  type="number"
+                  className="input mono"
+                  value={iQty}
+                  onChange={(e) => setIQty(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>แจ้งเตือนเมื่อต่ำกว่า</label>
+                <input
+                  type="number"
+                  className="input mono"
+                  value={iMin}
+                  onChange={(e) => setIMin(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>หน่วย</label>
+                <input
+                  className="input"
+                  value={iUnit}
+                  onChange={(e) => setIUnit(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>ต้นทุน/หน่วย (฿)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  className="input mono"
+                  value={iCost}
+                  onChange={(e) => setICost(e.target.value)}
+                />
+              </div>
+              <button type="submit" className="btn btn-primary">
+                <Plus size={15} />
+                เพิ่มรายการ
+              </button>
+            </div>
+          </form>
+
+          <div className="card card-pad">
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>วัตถุดิบ</th>
+                    <th>หมวด</th>
+                    <th>คงเหลือ</th>
+                    <th>จุดสั่งซื้อขั้นต่ำ</th>
+                    <th>สถานะ</th>
+                    <th>เติม / ปรับสต็อกด่วน</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ingredients.map((ing) => {
+                    const isLow = ing.stock_qty <= ing.min_stock_qty;
+                    return (
+                      <tr key={ing.id}>
+                        <td style={{ fontWeight: 600 }}>{ing.name}</td>
+                        <td>{ing.category}</td>
+                        <td className="mono" style={{ fontWeight: 700 }}>
+                          {ing.stock_qty.toLocaleString("th-TH")} {ing.unit}
+                        </td>
+                        <td className="mono">
+                          {ing.min_stock_qty.toLocaleString("th-TH")} {ing.unit}
+                        </td>
+                        <td>
+                          {isLow ? (
+                            <span className="badge badge-crimson">
+                              <AlertTriangle size={12} />
+                              ใกล้หมด
+                            </span>
+                          ) : (
+                            <span className="badge badge-matcha">ปกติ</span>
+                          )}
+                        </td>
+                        <td>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm mono"
+                              onClick={() => adjustStock(ing.id, -10)}
+                            >
+                              -10
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm mono"
+                              onClick={() => adjustStock(ing.id, 10)}
+                            >
+                              +10
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-matcha btn-sm mono"
+                              onClick={() => adjustStock(ing.id, 100)}
+                            >
+                              +100
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 5: PROMPTPAY, SLIP & ESC/POS PRINTER SETTINGS ==================== */}
+      {tab === "settings" && settings && (
+        <form onSubmit={handleSaveSettings} className="admin-grid-2">
+          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            <div
+              className="card card-pad"
+              style={{ display: "flex", flexDirection: "column", gap: 14 }}
+            >
+              <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+                ข้อมูลร้านอาหาร & ภาษี
+              </h2>
+              <div className="field">
+                <label>ชื่อร้าน (แสดงบนหัวเว็บและใบเสร็จความร้อน)</label>
+                <input
+                  className="input"
+                  value={settings.shop_name}
+                  onChange={(e) =>
+                    setSettings({ ...settings, shop_name: e.target.value })
+                  }
+                />
+              </div>
+              <div className="field">
+                <label>ที่อยู่ร้าน</label>
+                <input
+                  className="input"
+                  value={settings.address}
+                  onChange={(e) =>
+                    setSettings({ ...settings, address: e.target.value })
+                  }
+                />
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 12,
+                }}
+              >
+                <div className="field">
+                  <label>เบอร์โทรร้าน</label>
+                  <input
+                    className="input"
+                    value={settings.phone}
+                    onChange={(e) =>
+                      setSettings({ ...settings, phone: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>เลขประจำตัวผู้เสียภาษี (Tax ID)</label>
+                  <input
+                    className="input mono"
+                    value={settings.tax_id}
+                    onChange={(e) =>
+                      setSettings({ ...settings, tax_id: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 12,
+                }}
+              >
+                <div className="field">
+                  <label>VAT (%)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    className="input mono"
+                    value={settings.vat_rate}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        vat_rate: Number(e.target.value),
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Service Charge ทานที่ร้าน (%)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    className="input mono"
+                    value={settings.service_charge_rate}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        service_charge_rate: Number(e.target.value),
+                      })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* ESC/POS Thermal Printer Configuration Card */}
+            <div
+              className="card card-pad"
+              style={{ display: "flex", flexDirection: "column", gap: 14 }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Printer size={18} color="var(--accent)" />
+                <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+                  เครื่องพิมพ์ใบเสร็จความร้อน (ESC/POS Thermal Printer)
+                </h2>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1.4fr 1fr",
+                  gap: 12,
+                }}
+              >
+                <div className="field">
+                  <label>รูปแบบการเชื่อมต่อเครื่องพิมพ์</label>
+                  <select
+                    id="printer-mode-select"
+                    className="select"
+                    value={settings.printer_mode}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        printer_mode: e.target
+                          .value as ShopSettings["printer_mode"],
+                      })
+                    }
+                  >
+                    <option value="webusb">
+                      USB Direct (WebUSB — Epson / Xprinter / Sunmi)
+                    </option>
+                    <option value="webserial">
+                      Serial / Bluetooth SPP (Web Serial COM Port)
+                    </option>
+                    <option value="network">
+                      LAN / Wi-Fi Network Printer (TCP Raw Port 9100)
+                    </option>
+                    <option value="browser">
+                      พิมพ์ผ่านหน้าต่างเบราว์เซอร์มาตรฐาน
+                    </option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label>หน้ากว้างกระดาษความร้อน</label>
+                  <select
+                    id="printer-width-select"
+                    className="select"
+                    value={settings.printer_paper_width}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        printer_paper_width:
+                          Number(e.target.value) === 58 ? 58 : 80,
+                      })
+                    }
+                  >
+                    <option value={80}>80 มม. (576 dots • มาตรฐานคาเฟ่)</option>
+                    <option value={58}>58 มม. (384 dots • เครื่องพกพา)</option>
+                  </select>
+                </div>
+              </div>
+
+              {settings.printer_mode === "network" && (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1.5fr 1fr",
+                    gap: 12,
+                  }}
+                >
+                  <div className="field">
+                    <label>IP Address เครื่องพิมพ์ในวง LAN</label>
+                    <input
+                      className="input mono"
+                      value={settings.printer_ip}
+                      onChange={(e) =>
+                        setSettings({ ...settings, printer_ip: e.target.value })
+                      }
+                      placeholder="192.168.1.200"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>TCP Port (มาตรฐาน 9100)</label>
+                    <input
+                      type="number"
+                      className="input mono"
+                      value={settings.printer_port}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          printer_port: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: "grid", gap: 8, fontSize: 13.5 }}>
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.printer_auto_cut)}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        printer_auto_cut: e.target.checked ? 1 : 0,
+                      })
+                    }
+                  />
+                  <span>ส่งคำสั่งตัดกระดาษอัตโนมัติ (ESC/POS GS V Auto-Cut)</span>
+                </label>
+
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.printer_cash_drawer)}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        printer_cash_drawer: e.target.checked ? 1 : 0,
+                      })
+                    }
+                  />
+                  <span>
+                    ส่งสัญญาณเปิดลิ้นชักเก็บเงินอัตโนมัติเมื่อรับเงินสด (RJ11 ESC p)
+                  </span>
+                </label>
+              </div>
+
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  id="test-escpos-btn"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleTestEscPosPrinter}
+                >
+                  <Printer size={14} />
+                  พิมพ์ทดสอบ ESC/POS & ดูตัวอย่าง Raster
+                </button>
+                <button
+                  type="button"
+                  id="test-escpos-bin-btn"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleDownloadTestEscPosBin}
+                >
+                  <Download size={14} />
+                  ดาวน์โหลดไฟล์ทดสอบ .escpos.bin
+                </button>
+              </div>
+
+              {printerTestPreview && (
+                <div
+                  style={{
+                    padding: 12,
+                    background: "#f4efe8",
+                    borderRadius: 10,
+                    textAlign: "center",
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: "var(--ink-secondary)",
+                      marginBottom: 8,
+                    }}
+                  >
+                    ตัวอย่างภาพบิตแมป ESC/POS Raster ({settings.printer_paper_width}
+                    mm) ที่ส่งเข้าหัวพิมพ์ความร้อน:
+                  </div>
+                  <img
+                    src={printerTestPreview}
+                    alt="ESC/POS Raster Preview"
+                    style={{
+                      maxWidth: 270,
+                      width: "100%",
+                      border: "1px solid var(--border-soft)",
+                      borderRadius: 6,
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div
+              className="card card-pad"
+              style={{ display: "flex", flexDirection: "column", gap: 14 }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <ShieldCheck size={18} color="var(--promptpay-navy)" />
+                <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+                  ตั้งค่าระบบตรวจสลิปอัตโนมัติ (SlipOK / EasySlip)
+                </h2>
+              </div>
+
+              <div className="field">
+                <label>ผู้ให้บริการตรวจสอบสลิป</label>
+                <select
+                  className="select"
+                  value={settings.slip_provider}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      slip_provider: e.target
+                        .value as ShopSettings["slip_provider"],
+                    })
+                  }
+                >
+                  <option value="mock">
+                    Sandbox / โหมดทดสอบ (ตรวจยอด + กันสลิปซ้ำในเครื่องทันที)
+                  </option>
+                  <option value="slipok">
+                    SlipOK API (เชื่อมต่อตรวจสลิปจริงกับธนาคาร)
+                  </option>
+                  <option value="easyslip">
+                    EasySlip API (เชื่อมต่อตรวจสลิปจริงกับธนาคาร)
+                  </option>
+                </select>
+              </div>
+
+              {settings.slip_provider === "slipok" && (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1.5fr",
+                    gap: 12,
+                  }}
+                >
+                  <div className="field">
+                    <label>SlipOK Branch ID</label>
+                    <input
+                      className="input mono"
+                      value={settings.slipok_branch_id}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          slipok_branch_id: e.target.value,
+                        })
+                      }
+                      placeholder="เช่น 12345"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>SlipOK API Key (x-authorization)</label>
+                    <input
+                      type="password"
+                      className="input mono"
+                      value={settings.slipok_api_key}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          slipok_api_key: e.target.value,
+                        })
+                      }
+                      placeholder="SLIPOKXXXX..."
+                    />
+                  </div>
+                </div>
+              )}
+
+              {settings.slip_provider === "easyslip" && (
+                <div className="field">
+                  <label>EasySlip Access Token (Bearer)</label>
+                  <input
+                    type="password"
+                    className="input mono"
+                    value={settings.easyslip_api_key}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        easyslip_api_key: e.target.value,
+                      })
+                    }
+                    placeholder="eyJhbGciOi..."
+                  />
+                </div>
+              )}
+
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  fontSize: 13.5,
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.auto_approve_verified_slip)}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      auto_approve_verified_slip: e.target.checked ? 1 : 0,
+                    })
+                  }
+                />
+                <span>
+                  ปิดบิลและเคลียร์โต๊ะให้อัตโนมัติทันทีเมื่อ API ตรวจสลิปยืนยันยอดถูกต้อง
+                </span>
+              </label>
+
+              <button
+                type="submit"
+                id="save-settings-btn"
+                className="btn btn-espresso btn-lg"
+              >
+                <Save size={16} />
+                บันทึกการตั้งค่าทั้งหมด
+              </button>
+            </div>
+          </div>
+
+          {/* Right: PromptPay Account & Live QR Preview */}
+          <div
+            className="card card-pad"
+            style={{ display: "flex", flexDirection: "column", gap: 14 }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <QrCode size={18} color="var(--promptpay-navy)" />
+              <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+                บัญชีรับเงินพร้อมเพย์ (EMVCo Dynamic QR)
+              </h2>
+            </div>
+
+            <div className="field">
+              <label>ประเภทบัญชีพร้อมเพย์</label>
+              <select
+                className="select"
+                value={settings.promptpay_type}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    promptpay_type: e.target
+                      .value as ShopSettings["promptpay_type"],
+                  })
+                }
+              >
+                <option value="phone">เบอร์โทรศัพท์มือถือ (10 หลัก)</option>
+                <option value="national_id">
+                  เลขประจำตัวประชาชน / นิติบุคคล (13 หลัก)
+                </option>
+                <option value="ewallet">e-Wallet ID (15 หลัก)</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label>หมายเลขพร้อมเพย์รับเงิน</label>
+              <input
+                className="input mono"
+                value={settings.promptpay_id}
+                onChange={(e) =>
+                  setSettings({ ...settings, promptpay_id: e.target.value })
+                }
+                placeholder="0812345678"
+              />
+            </div>
+
+            <div className="field">
+              <label>ชื่อบัญชีที่แสดงให้ลูกค้าเห็น</label>
+              <input
+                className="input"
+                value={settings.promptpay_name}
+                onChange={(e) =>
+                  setSettings({ ...settings, promptpay_name: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="promptpay-box" style={{ marginTop: 6 }}>
+              <div className="promptpay-banner">
+                <div>
+                  <div className="promptpay-banner-title">
+                    ตัวอย่าง QR พร้อมเพย์จริง
+                  </div>
+                  <div className="promptpay-banner-sub">
+                    ทดลองยอด ฿100.00 (สแกนได้กับทุกแอปธนาคารไทย)
+                  </div>
+                </div>
+                <QrCode size={20} />
+              </div>
+              <div className="promptpay-content">
+                {previewQr ? (
+                  <>
+                    <img
+                      src={previewQr.qrDataUrl}
+                      alt="PromptPay Preview"
+                      className="promptpay-qr-img"
+                    />
+                    <div style={{ fontWeight: 600 }}>
+                      {settings.promptpay_name}
+                    </div>
+                    <div
+                      className="mono"
+                      style={{ fontSize: 12, color: "var(--ink-muted)" }}
+                    >
+                      {previewQr.promptpayDisplay}
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ padding: 40, color: "var(--ink-muted)" }}>
+                    กรอกหมายเลขพร้อมเพย์เพื่อดูตัวอย่าง QR
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* ==================== TAB: STAFF & PIN MANAGEMENT ==================== */}
+      {tab === "staff" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <form className="card card-pad" onSubmit={handleCreateStaff}>
+            <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 4 }}>
+              เพิ่มบัญชีพนักงาน & กำหนดสิทธิ์รหัส PIN
+            </h2>
+            <p style={{ fontSize: 12.5, color: "var(--ink-muted)", marginBottom: 12 }}>
+              • <strong>เจ้าของร้าน (Admin)</strong>: เข้าได้ทุกหน้า + ตั้งค่าพร้อมเพย์/ดาวน์โหลด Backup •{" "}
+              <strong>แคชเชียร์</strong>: เข้าได้เฉพาะ POS, โต๊ะ และจอครัว •{" "}
+              <strong>ครัว/บาร์น้ำ</strong>: เข้าได้เฉพาะจอ KDS (ส่วนลูกค้าสแกน QR เข้าได้เฉพาะหน้าสั่งอาหารของโต๊ะตัวเอง)
+            </p>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                gap: 10,
+                alignItems: "end",
+              }}
+            >
+              <div className="field">
+                <label>ชื่อพนักงาน *</label>
+                <input
+                  required
+                  className="input"
+                  value={stName}
+                  onChange={(e) => setStName(e.target.value)}
+                  placeholder="เช่น คุณบีม (แคชเชียร์กะเช้า)"
+                />
+              </div>
+              <div className="field">
+                <label>ตำแหน่ง / สิทธิ์การเข้าถึง</label>
+                <select
+                  className="select"
+                  value={stRole}
+                  onChange={(e) => setStRole(e.target.value as StaffRole)}
+                >
+                  <option value="cashier">แคชเชียร์ (POS + โต๊ะ + ครัว)</option>
+                  <option value="kitchen">ครัว & บาร์น้ำ (เฉพาะจอ KDS)</option>
+                  <option value="admin">เจ้าของร้าน / ผู้จัดการ (Admin ทุกหน้า)</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>รหัส PIN (ตัวเลข 4–8 หลัก) *</label>
+                <input
+                  required
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]{4,8}"
+                  className="input mono"
+                  value={stPin}
+                  onChange={(e) => setStPin(e.target.value.replace(/[^0-9]/g, ""))}
+                  placeholder="เช่น 5678"
+                />
+              </div>
+              <button type="submit" className="btn btn-primary">
+                <UserPlus size={15} />
+                เพิ่มพนักงานใหม่
+              </button>
+            </div>
+          </form>
+
+          <div className="card card-pad">
+            <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 12 }}>
+              รายชื่อพนักงานและสิทธิ์รหัส PIN ทั้งหมด ({staffUsers.length})
+            </h2>
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>ชื่อพนักงาน</th>
+                    <th>สิทธิ์การใช้งาน</th>
+                    <th>เข้าใช้ล่าสุด</th>
+                    <th>สถานะบัญชี</th>
+                    <th>ตั้งรหัส PIN ใหม่</th>
+                    <th>ลบ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {staffUsers.map((st) => (
+                    <tr key={st.id}>
+                      <td style={{ fontWeight: 600 }}>{st.name}</td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            st.role === "admin"
+                              ? "badge-crimson"
+                              : st.role === "kitchen"
+                                ? "badge-amber"
+                                : "badge-matcha"
+                          }`}
+                        >
+                          {st.role === "admin"
+                            ? "เจ้าของร้าน (Admin)"
+                            : st.role === "kitchen"
+                              ? "ครัว & บาร์น้ำ (KDS)"
+                              : "แคชเชียร์ (POS)"}
+                        </span>
+                      </td>
+                      <td className="mono" style={{ fontSize: 12 }}>
+                        {st.last_login_at || "ยังไม่เคยล็อกอิน"}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${
+                            st.is_active ? "btn-matcha" : "btn-secondary"
+                          }`}
+                          onClick={() => handleToggleStaffActive(st)}
+                        >
+                          {st.is_active ? "เปิดใช้งาน" : "ระงับชั่วคราว"}
+                        </button>
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                          <input
+                            type="password"
+                            inputMode="numeric"
+                            className="input mono"
+                            style={{ width: 110, padding: "5px 8px", fontSize: 12.5 }}
+                            placeholder="PIN ใหม่..."
+                            value={pinDrafts[st.id] || ""}
+                            onChange={(e) =>
+                              setPinDrafts((prev) => ({
+                                ...prev,
+                                [st.id]: e.target.value.replace(/[^0-9]/g, ""),
+                              }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleResetStaffPin(st.id)}
+                          >
+                            <KeyRound size={13} />
+                            บันทึก PIN
+                          </button>
+                        </div>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => handleDeleteStaff(st.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Menu Modal */}
+      {showAddMenu && (
+        <div className="modal-backdrop" onClick={() => setShowAddMenu(false)}>
+          <form
+            className="modal"
+            onSubmit={handleAddMenu}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h2>เพิ่มเมนูอาหาร / เครื่องดื่มใหม่</h2>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setShowAddMenu(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="field">
+                <label>ชื่อเมนูภาษาไทย *</label>
+                <input
+                  required
+                  className="input"
+                  value={mName}
+                  onChange={(e) => setMName(e.target.value)}
+                  placeholder="เช่น คาราเมล มัคคิอาโต้"
+                />
+              </div>
+              <div className="field">
+                <label>ชื่อเมนูภาษาอังกฤษ</label>
+                <input
+                  className="input"
+                  value={mNameEn}
+                  onChange={(e) => setMNameEn(e.target.value)}
+                  placeholder="Caramel Macchiato"
+                />
+              </div>
+              <div className="field">
+                <label>คำอธิบายสั้นๆ</label>
+                <input
+                  className="input"
+                  value={mDesc}
+                  onChange={(e) => setMDesc(e.target.value)}
+                />
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr 1fr",
+                  gap: 10,
+                }}
+              >
+                <div className="field">
+                  <label>ราคา (฿) *</label>
+                  <input
+                    required
+                    type="number"
+                    className="input mono"
+                    value={mPrice}
+                    onChange={(e) => setMPrice(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>หมวดหมู่</label>
+                  <select
+                    className="select"
+                    value={mCat}
+                    onChange={(e) => setMCat(e.target.value)}
+                  >
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>สเตชั่นผลิต</label>
+                  <select
+                    className="select"
+                    value={mStation}
+                    onChange={(e) =>
+                      setMStation(e.target.value as "bar" | "kitchen")
+                    }
+                  >
+                    <option value="bar">บาร์เครื่องดื่ม</option>
+                    <option value="kitchen">ครัวอาหาร</option>
+                  </select>
+                </div>
+              </div>
+              <div className="field">
+                <label>เลือกรูปภาพเมนู</label>
+                <select
+                  className="select"
+                  value={mImage}
+                  onChange={(e) => setMImage(e.target.value)}
+                >
+                  {IMAGE_PRESETS.map((p) => (
+                    <option key={p.url} value={p.url}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setShowAddMenu(false)}
+              >
+                ยกเลิก
+              </button>
+              <button type="submit" className="btn btn-primary">
+                บันทึกเมนูใหม่
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </AppShell>
+  );
+}
