@@ -1350,5 +1350,51 @@ export function handleBrowserStoreRequest(
     };
   }
 
+  if (route === "/api/admin/clear-sales" && method === "POST") {
+    if (!session || session.role !== "admin") {
+      return {
+        status: 403,
+        data: { error: "เฉพาะเจ้าของร้าน (Admin) เท่านั้นที่ลบหรือล้างยอดขายได้" },
+      };
+    }
+    const mode = String(body.mode || "single");
+    if (mode === "single" && body.orderId) {
+      const ordId = Number(body.orderId);
+      const target = state.orders.find((o) => o.id === ordId);
+      state.orders = state.orders.filter((o) => o.id !== ordId);
+      if (target?.table_code) syncTableStatusInStore(state, target.table_code);
+      saveStore(state);
+      return { status: 200, data: { ok: true, message: "ลบบิลและยอดขายรายการนี้แล้ว" } };
+    }
+    if (mode === "today") {
+      const today = bkkTimestamp().slice(0, 10);
+      const before = state.orders.length;
+      state.orders = state.orders.filter(
+        (o) => (o.paid_at || o.created_at).slice(0, 10) !== today
+      );
+      for (const t of state.tables) syncTableStatusInStore(state, t.code);
+      saveStore(state);
+      const deleted = before - state.orders.length;
+      return {
+        status: 200,
+        data: {
+          ok: true,
+          deletedCount: deleted,
+          message: `ล้างยอดขายวันนี้ (${deleted} บิล) เรียบร้อยแล้ว`,
+        },
+      };
+    }
+    if (mode === "all") {
+      state.orders = [];
+      for (const t of state.tables) t.status = "available";
+      saveStore(state);
+      return {
+        status: 200,
+        data: { ok: true, message: "ล้างยอดขายและประวัติบิลทั้งหมดเรียบร้อยแล้ว" },
+      };
+    }
+    return { status: 400, data: { error: "รูปแบบคำสั่งล้างยอดไม่ถูกต้อง" } };
+  }
+
   return { status: 404, data: { error: `Unknown route: ${route}` } };
 }

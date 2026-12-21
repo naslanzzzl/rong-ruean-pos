@@ -428,6 +428,47 @@ export default function AdminPage() {
     }
   };
 
+  const handleClearSales = async (mode: "today" | "all") => {
+    const promptMsg =
+      mode === "today"
+        ? "ยืนยันล้างยอดขายและบิลทั้งหมดของวันนี้ใช่ไหม? (ข้อมูลที่ลบไม่สามารถกู้คืนได้)"
+        : "ยืนยันล้างยอดขายและประวัติบิลทั้งหมดในระบบใช่ไหม? (แนะนำให้กด Backup ก่อนลบ)";
+    if (typeof window !== "undefined" && !window.confirm(promptMsg)) return;
+    const res = await fetch("/api/admin/clear-sales", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "ล้างยอดขายไม่สำเร็จ");
+      return;
+    }
+    showToast(data.message || "ล้างยอดขายเรียบร้อยแล้ว");
+    await loadAll();
+  };
+
+  const handleDeleteOrderSale = async (orderId: number, orderNo: string) => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(`ยืนยันลบบิลและยอดขายของ ${orderNo} ออกใช่ไหม?`)
+    ) {
+      return;
+    }
+    const res = await fetch("/api/admin/clear-sales", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "single", orderId }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "ลบยอดขายไม่สำเร็จ");
+      return;
+    }
+    showToast(data.message || `ลบยอดขายบิล ${orderNo} แล้ว`);
+    await loadAll();
+  };
+
   useEffect(() => {
     loadAll();
   }, [loadAll]);
@@ -1134,16 +1175,39 @@ export default function AdminPage() {
               </button>
             </div>
 
-            <button
-              type="button"
-              id="download-db-backup-btn"
-              onClick={handleDownloadBackup}
-              className="btn btn-espresso"
-              title="สำรองข้อมูลทั้งหมดของร้านเก็บไว้ในคอมพิวเตอร์"
-            >
-              <Database size={15} />
-              ดาวน์โหลด Backup ฐานข้อมูล
-            </button>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <button
+                type="button"
+                id="download-db-backup-btn"
+                onClick={handleDownloadBackup}
+                className="btn btn-espresso"
+                title="สำรองข้อมูลทั้งหมดของร้านเก็บไว้ในคอมพิวเตอร์"
+              >
+                <Database size={15} />
+                ดาวน์โหลด Backup
+              </button>
+              <button
+                type="button"
+                id="clear-today-sales-btn"
+                onClick={() => handleClearSales("today")}
+                className="btn btn-secondary"
+                style={{ color: "var(--crimson)", borderColor: "var(--crimson)" }}
+                title="ลบยอดขายและบิลทั้งหมดของวันนี้"
+              >
+                <Trash2 size={14} />
+                ล้างยอดวันนี้
+              </button>
+              <button
+                type="button"
+                id="clear-all-sales-btn"
+                onClick={() => handleClearSales("all")}
+                className="btn btn-danger"
+                title="ล้างยอดขายและประวัติบิลทั้งหมดในระบบ"
+              >
+                <Trash2 size={14} />
+                ล้างยอดขายทั้งหมด
+              </button>
+            </div>
           </div>
 
           <div className="kpi-grid">
@@ -1393,35 +1457,45 @@ export default function AdminPage() {
                         </span>
                       </td>
                       <td>
-                        {p.verification_status === "pending" && (
-                          <div style={{ display: "flex", gap: 6 }}>
-                            <button
-                              type="button"
-                              className="btn btn-matcha btn-sm"
-                              onClick={() => handleSlipReview(p.id, "approve")}
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                          {p.verification_status === "pending" && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-matcha btn-sm"
+                                onClick={() => handleSlipReview(p.id, "approve")}
+                              >
+                                <Check size={13} />
+                                อนุมัติ
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                onClick={() => handleSlipReview(p.id, "reject")}
+                              >
+                                ปฏิเสธ
+                              </button>
+                            </>
+                          )}
+                          {p.slip_image_path && (
+                            <a
+                              href={p.slip_image_path}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="btn btn-ghost btn-sm"
                             >
-                              <Check size={13} />
-                              อนุมัติ
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-sm"
-                              onClick={() => handleSlipReview(p.id, "reject")}
-                            >
-                              ปฏิเสธ
-                            </button>
-                          </div>
-                        )}
-                        {p.slip_image_path && (
-                          <a
-                            href={p.slip_image_path}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="btn btn-ghost btn-sm"
+                              ดูสลิป
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => handleDeleteOrderSale(p.order_id, p.order_no)}
+                            title={`ลบยอดขายบิล ${p.order_no}`}
                           >
-                            ดูสลิป
-                          </a>
-                        )}
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

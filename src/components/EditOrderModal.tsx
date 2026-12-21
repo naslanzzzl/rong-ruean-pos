@@ -6,10 +6,19 @@ import {
   Minus,
   Plus,
   Save,
+  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
-import type { MenuItem, Order, OrderItem, ShopSettings } from "@/lib/types";
+import type {
+  MenuItem,
+  OptionChoice,
+  OptionGroup,
+  Order,
+  OrderItem,
+  SelectedOption,
+  ShopSettings,
+} from "@/lib/types";
 
 interface EditOrderModalProps {
   order: Order;
@@ -26,7 +35,7 @@ interface EditableItem {
   station: "bar" | "kitchen";
   quantity: number;
   unit_price: number;
-  options: OrderItem["options"];
+  options: SelectedOption[];
   options_summary: string;
   status: OrderItem["status"];
   note: string;
@@ -67,7 +76,7 @@ export default function EditOrderModal({
       return;
     }
     let mounted = true;
-    fetch("/api/menu")
+    fetch("/api/menu?all=1")
       .then((r) => r.json())
       .then((d) => {
         if (mounted && Array.isArray(d.items)) {
@@ -82,6 +91,14 @@ export default function EditOrderModal({
       mounted = false;
     };
   }, [providedMenuItems]);
+
+  const findMenuForItem = (it: EditableItem): MenuItem | undefined => {
+    if (it.menu_item_id) {
+      const byId = catalog.find((m) => m.id === it.menu_item_id);
+      if (byId) return byId;
+    }
+    return catalog.find((m) => m.name === it.item_name);
+  };
 
   const totals = useMemo(() => {
     const subtotal = items.reduce(
@@ -98,7 +115,9 @@ export default function EditOrderModal({
         : 0;
     const serviceCharge = Number(((afterDisc * scRate) / 100).toFixed(2));
     const vatRate = Number(settings?.vat_rate || 0);
-    const vat = Number((((afterDisc + serviceCharge) * vatRate) / 100).toFixed(2));
+    const vat = Number(
+      (((afterDisc + serviceCharge) * vatRate) / 100).toFixed(2)
+    );
     const total = Number((afterDisc + serviceCharge + vat).toFixed(2));
     return { subtotal, serviceCharge, vat, total };
   }, [items, order.discount, order.points_discount, order.order_type, settings]);
@@ -109,6 +128,65 @@ export default function EditOrderModal({
     );
   };
 
+  const toggleItemOption = (
+    idx: number,
+    menu: MenuItem,
+    group: OptionGroup,
+    choice: OptionChoice
+  ) => {
+    setItems((prev) =>
+      prev.map((it, i) => {
+        if (i !== idx) return it;
+        const currentOpts = it.options || [];
+        let nextOpts: SelectedOption[];
+
+        if (group.multi) {
+          const exists = currentOpts.some(
+            (o) =>
+              o.groupName === group.name && o.choiceLabel === choice.label
+          );
+          if (exists) {
+            nextOpts = currentOpts.filter(
+              (o) =>
+                !(o.groupName === group.name && o.choiceLabel === choice.label)
+            );
+          } else {
+            nextOpts = [
+              ...currentOpts,
+              {
+                groupName: group.name,
+                choiceLabel: choice.label,
+                priceDelta: choice.priceDelta,
+              },
+            ];
+          }
+        } else {
+          // Single-select group: replace any choice from this group
+          const others = currentOpts.filter((o) => o.groupName !== group.name);
+          nextOpts = [
+            ...others,
+            {
+              groupName: group.name,
+              choiceLabel: choice.label,
+              priceDelta: choice.priceDelta,
+            },
+          ];
+        }
+
+        const nextDelta = nextOpts.reduce((s, o) => s + Number(o.priceDelta || 0), 0);
+        const nextUnitPrice = Number((menu.price + nextDelta).toFixed(2));
+        const nextSummary = nextOpts.map((o) => o.choiceLabel).join(", ");
+
+        return {
+          ...it,
+          options: nextOpts,
+          options_summary: nextSummary,
+          unit_price: nextUnitPrice,
+        };
+      })
+    );
+  };
+
   const removeItem = (idx: number) => {
     setItems((prev) => prev.filter((_, i) => i !== idx));
   };
@@ -116,6 +194,17 @@ export default function EditOrderModal({
   const handleAddReplacementMenu = () => {
     const found = catalog.find((m) => String(m.id) === selectedAddMenuId);
     if (!found) return;
+    const defaultOpts: SelectedOption[] = [];
+    for (const g of found.option_groups || []) {
+      if (g.required && g.choices.length > 0) {
+        defaultOpts.push({
+          groupName: g.name,
+          choiceLabel: g.choices[0].label,
+          priceDelta: g.choices[0].priceDelta,
+        });
+      }
+    }
+    const delta = defaultOpts.reduce((s, o) => s + o.priceDelta, 0);
     setItems((prev) => [
       ...prev,
       {
@@ -123,9 +212,9 @@ export default function EditOrderModal({
         item_name: found.name,
         station: found.station,
         quantity: 1,
-        unit_price: found.price,
-        options: [],
-        options_summary: "",
+        unit_price: found.price + delta,
+        options: defaultOpts,
+        options_summary: defaultOpts.map((o) => o.choiceLabel).join(", "),
         status: "pending",
         note: addItemNote.trim(),
       },
@@ -205,7 +294,7 @@ export default function EditOrderModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal"
-        style={{ maxWidth: 620 }}
+        style={{ maxWidth: 660 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
@@ -216,7 +305,7 @@ export default function EditOrderModal({
             </h2>
             <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
               {order.table_code ? `โต๊ะ ${order.table_code}` : "สั่งกลับบ้าน"} •
-              ลบรายการที่วัตถุดิบหมด แก้จำนวน/หมายเหตุ หรือเพิ่มเมนูทดแทนได้ทันที
+              สลับตัวเลือกเมนู (เช่น นมโอ๊ต → นมสด) ลบเมนูที่วัตถุดิบหมด หรือเพิ่มเมนูทดแทนได้ทันที
             </div>
           </div>
           <button
@@ -256,99 +345,165 @@ export default function EditOrderModal({
                 </span>
               </div>
             ) : (
-              items.map((it, idx) => (
-                <div
-                  key={`${it.id || "new"}-${idx}`}
-                  style={{
-                    border: "1px solid var(--border-soft)",
-                    borderRadius: 10,
-                    padding: 10,
-                    background: "#ffffff",
-                    display: "grid",
-                    gap: 8,
-                  }}
-                >
+              items.map((it, idx) => {
+                const matchedMenu = findMenuForItem(it);
+                const optionGroups = matchedMenu?.option_groups || [];
+
+                return (
                   <div
+                    key={`${it.id || "new"}-${idx}`}
                     style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8,
+                      border: "1px solid var(--border-soft)",
+                      borderRadius: 10,
+                      padding: 11,
+                      background: "#ffffff",
+                      display: "grid",
+                      gap: 9,
                     }}
                   >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: 14 }}>
-                        {it.item_name}
-                      </div>
-                      {it.options_summary && (
-                        <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
-                          {it.options_summary}
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 600, fontSize: 14 }}>
+                          {it.item_name}
                         </div>
-                      )}
-                    </div>
+                        {it.options_summary && (
+                          <div style={{ fontSize: 11.5, color: "var(--accent)", fontWeight: 500 }}>
+                            ตัวเลือกปัจจุบัน: {it.options_summary}
+                          </div>
+                        )}
+                      </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <div className="qty-control">
-                        <button
-                          type="button"
-                          onClick={() =>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <div className="qty-control">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateItem(idx, {
+                                quantity: Math.max(1, it.quantity - 1),
+                              })
+                            }
+                            aria-label="ลดจำนวน"
+                          >
+                            <Minus size={12} />
+                          </button>
+                          <span
+                            className="mono"
+                            style={{ minWidth: 20, textAlign: "center" }}
+                          >
+                            {it.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateItem(idx, { quantity: it.quantity + 1 })
+                            }
+                            aria-label="เพิ่มจำนวน"
+                          >
+                            <Plus size={12} />
+                          </button>
+                        </div>
+
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          className="input mono"
+                          style={{ width: 78, padding: "4px 7px", fontSize: 12.5 }}
+                          value={it.unit_price}
+                          onChange={(e) =>
                             updateItem(idx, {
-                              quantity: Math.max(1, it.quantity - 1),
+                              unit_price: Math.max(0, Number(e.target.value)),
                             })
                           }
-                          aria-label="ลดจำนวน"
-                        >
-                          <Minus size={12} />
-                        </button>
-                        <span className="mono" style={{ minWidth: 20, textAlign: "center" }}>
-                          {it.quantity}
-                        </span>
+                          title="ราคาต่อหน่วย (บาท)"
+                        />
+
                         <button
                           type="button"
-                          onClick={() =>
-                            updateItem(idx, { quantity: it.quantity + 1 })
-                          }
-                          aria-label="เพิ่มจำนวน"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => removeItem(idx)}
+                          title="ลบรายการนี้ (เช่น วัตถุดิบหมด)"
                         >
-                          <Plus size={12} />
+                          <Trash2 size={13} />
                         </button>
                       </div>
-
-                      <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        className="input mono"
-                        style={{ width: 78, padding: "4px 7px", fontSize: 12.5 }}
-                        value={it.unit_price}
-                        onChange={(e) =>
-                          updateItem(idx, {
-                            unit_price: Math.max(0, Number(e.target.value)),
-                          })
-                        }
-                        title="ราคาต่อหน่วย (บาท)"
-                      />
-
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm"
-                        onClick={() => removeItem(idx)}
-                        title="ลบรายการนี้ (เช่น วัตถุดิบหมด)"
-                      >
-                        <Trash2 size={13} />
-                      </button>
                     </div>
-                  </div>
 
-                  <input
-                    className="input"
-                    style={{ padding: "5px 9px", fontSize: 12.5 }}
-                    value={it.note}
-                    onChange={(e) => updateItem(idx, { note: e.target.value })}
-                    placeholder="แก้คำบรรยาย / หมายเหตุครัว (เช่น เปลี่ยนเป็นไก่แทนหมูกรอบ, ไม่ใส่ผัก)"
-                  />
-                </div>
-              ))
+                    {/* Interactive Option Pills for swapping choices (e.g. นมโอ๊ต -> นมสดปกติ) */}
+                    {matchedMenu && optionGroups.length > 0 && (
+                      <div
+                        style={{
+                          padding: "8px 10px",
+                          borderRadius: 8,
+                          background: "#faf6f0",
+                          display: "grid",
+                          gap: 8,
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            color: "var(--ink-secondary)",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 5,
+                          }}
+                        >
+                          <SlidersHorizontal size={12} />
+                          ปรับแต่งตัวเลือกเมนู (ราคาต่อหน่วยคำนวณใหม่อัตโนมัติ)
+                        </div>
+                        {optionGroups.map((group) => (
+                          <div key={group.id} style={{ display: "grid", gap: 4 }}>
+                            <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                              {group.name} {group.multi ? "(เลือกได้หลายข้อ)" : ""}
+                            </div>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                              {group.choices.map((ch) => {
+                                const active = (it.options || []).some(
+                                  (o) =>
+                                    o.groupName === group.name &&
+                                    o.choiceLabel === ch.label
+                                );
+                                return (
+                                  <button
+                                    key={ch.label}
+                                    type="button"
+                                    className={`cat-pill ${active ? "active" : ""}`}
+                                    style={{ padding: "3px 10px", fontSize: 12 }}
+                                    onClick={() =>
+                                      toggleItemOption(idx, matchedMenu, group, ch)
+                                    }
+                                  >
+                                    {ch.label}
+                                    {ch.priceDelta > 0 ? ` (+฿${ch.priceDelta})` : ""}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <input
+                      className="input"
+                      style={{ padding: "5px 9px", fontSize: 12.5 }}
+                      value={it.note}
+                      onChange={(e) => updateItem(idx, { note: e.target.value })}
+                      placeholder="คำบรรยาย / หมายเหตุครัว (เช่น เปลี่ยนเป็นนมสดแทน, ไม่ใส่ผัก)"
+                    />
+                  </div>
+                );
+              })
             )}
           </div>
 
@@ -413,7 +568,7 @@ export default function EditOrderModal({
               className="input"
               value={orderNote}
               onChange={(e) => setOrderNote(e.target.value)}
-              placeholder="เช่น เปลี่ยนเมนูเพราะหมูกรอบหมด"
+              placeholder="เช่น นมโอ๊ตหมด เปลี่ยนเป็นนมสดปกติ"
             />
           </div>
 
@@ -432,15 +587,23 @@ export default function EditOrderModal({
           >
             <div>
               <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                ยอดเดิม ฿{order.total.toLocaleString("th-TH", { minimumFractionDigits: 2 })}
+                ยอดเดิม ฿
+                {order.total.toLocaleString("th-TH", {
+                  minimumFractionDigits: 2,
+                })}
               </div>
-              <div style={{ fontWeight: 600 }}>ยอดสุทธิใหม่ (คำนวณ VAT/SC อัตโนมัติ)</div>
+              <div style={{ fontWeight: 600 }}>
+                ยอดสุทธิใหม่ (คำนวณ VAT/SC อัตโนมัติ)
+              </div>
             </div>
             <div
               className="mono"
               style={{ fontWeight: 700, fontSize: 20, color: "var(--accent)" }}
             >
-              ฿{totals.total.toLocaleString("th-TH", { minimumFractionDigits: 2 })}
+              ฿
+              {totals.total.toLocaleString("th-TH", {
+                minimumFractionDigits: 2,
+              })}
             </div>
           </div>
         </div>

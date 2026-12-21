@@ -1618,5 +1618,52 @@ function dispatchRoute(method, route, query, body, session) {
     };
   }
 
+  // 15. Delete / Clear Sales (single, today, all)
+  if (route === "/api/admin/clear-sales" && method === "POST") {
+    const deny = requireRole(session, ["admin"]);
+    if (deny) return deny;
+    const mode = String(body.mode || "single");
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.ORDERS);
+    if (mode === "single" && body.orderId) {
+      const ord = readRows(SHEET_NAMES.ORDERS).filter(function (r) {
+        return Number(r.id) === Number(body.orderId);
+      })[0];
+      deleteRowById(SHEET_NAMES.ORDERS, Number(body.orderId));
+      if (ord && ord.table_code) syncTableOccupancy(ord.table_code);
+      return { ok: true, message: "ลบบิลและยอดขายรายการนี้แล้ว" };
+    }
+    if (mode === "today") {
+      const today = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd");
+      const values = sheet.getDataRange().getValues();
+      let deleted = 0;
+      for (let i = values.length - 1; i >= 1; i--) {
+        const paidAt = String(values[i][25] || "");
+        const createdAt = String(values[i][24] || "");
+        const day = (paidAt || createdAt).slice(0, 10);
+        if (day === today) {
+          sheet.deleteRow(i + 1);
+          deleted++;
+        }
+      }
+      const tables = readRows(SHEET_NAMES.TABLES);
+      tables.forEach(function (t) { syncTableOccupancy(t.code); });
+      return { ok: true, deletedCount: deleted, message: "ล้างยอดขายวันนี้ (" + deleted + " บิล) เรียบร้อยแล้ว" };
+    }
+    if (mode === "all") {
+      if (sheet.getLastRow() > 1) {
+        sheet.deleteRows(2, sheet.getLastRow() - 1);
+      }
+      const tables = readRows(SHEET_NAMES.TABLES);
+      tables.forEach(function (t) {
+        writeRowById(SHEET_NAMES.TABLES, t.id, function (row) {
+          row.status = "available";
+          return row;
+        });
+      });
+      return { ok: true, message: "ล้างยอดขายและประวัติบิลทั้งหมดเรียบร้อยแล้ว" };
+    }
+    return { __status: 400, error: "รูปแบบคำสั่งล้างยอดไม่ถูกต้อง" };
+  }
+
   return { __status: 404, error: "ไม่พบ API route: " + route };
 }
