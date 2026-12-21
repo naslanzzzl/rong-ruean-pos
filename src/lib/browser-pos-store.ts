@@ -957,10 +957,81 @@ export function handleBrowserStoreRequest(
     if (!ord) return { status: 404, data: { error: "ไม่พบบิลนี้" } };
     if (method === "GET") return { status: 200, data: { order: ord } };
     if (method === "PATCH") {
-      if (body.itemId && body.itemStatus) {
+      if (Array.isArray(body.replace_items)) {
+        if (ord.payment_status === "paid") {
+          return {
+            status: 400,
+            data: { error: "บิลนี้ชำระเงินแล้ว ไม่สามารถแก้ไขรายการได้" },
+          };
+        }
+        const rawItems = body.replace_items as Array<Record<string, unknown>>;
+        if (rawItems.length === 0) {
+          ord.items = [];
+          ord.splits = [];
+          ord.status = "cancelled";
+          ord.subtotal = 0;
+          ord.service_charge = 0;
+          ord.vat = 0;
+          ord.total = 0;
+          ord.remaining_amount = 0;
+          if (body.note !== undefined) ord.note = String(body.note);
+        } else {
+          ord.items = rawItems.map((it, idx) => {
+            const qty = Math.max(1, Number(it.quantity || 1));
+            const unitPrice = Math.max(0, Number(it.unit_price || 0));
+            const options = Array.isArray(it.options)
+              ? (it.options as OrderItem["options"])
+              : [];
+            const optionsSummary =
+              String(it.options_summary || "") ||
+              options.map((o) => o.choiceLabel).join(", ");
+            return {
+              id: it.id ? Number(it.id) : ord.id * 100 + idx + 1,
+              order_id: ord.id,
+              menu_item_id: it.menu_item_id ? Number(it.menu_item_id) : null,
+              item_name: String(it.item_name || "เมนู"),
+              station: it.station === "kitchen" ? "kitchen" : "bar",
+              quantity: qty,
+              unit_price: unitPrice,
+              options,
+              options_summary: optionsSummary,
+              item_total: Number((unitPrice * qty).toFixed(2)),
+              status: (it.status as OrderItem["status"]) || "pending",
+              note: String(it.note || ""),
+            };
+          });
+          const nextSubtotal = Number(
+            ord.items.reduce((s, i) => s + i.item_total, 0).toFixed(2)
+          );
+          const afterDisc = Math.max(0, nextSubtotal - ord.discount - ord.points_discount);
+          const scRate =
+            ord.order_type === "dine_in" ? state.settings.service_charge_rate : 0;
+          const sc = Number(((afterDisc * scRate) / 100).toFixed(2));
+          const vat = Number(
+            (((afterDisc + sc) * state.settings.vat_rate) / 100).toFixed(2)
+          );
+          const nextTotal = Number((afterDisc + sc + vat).toFixed(2));
+          ord.subtotal = nextSubtotal;
+          ord.service_charge = sc;
+          ord.vat = vat;
+          ord.total = nextTotal;
+          ord.remaining_amount = Math.max(
+            0,
+            Number((nextTotal - ord.paid_amount).toFixed(2))
+          );
+          ord.splits = ord.splits.filter((s) => s.status === "paid");
+          if (body.note !== undefined) ord.note = String(body.note);
+        }
+      } else if (body.note !== undefined && ord.payment_status !== "paid") {
+        ord.note = String(body.note);
+      }
+
+      const targetItemId = body.item_id || body.itemId;
+      const targetItemStatus = body.item_status || body.itemStatus;
+      if (targetItemId && targetItemStatus) {
         for (const it of ord.items) {
-          if (it.id === Number(body.itemId)) {
-            it.status = body.itemStatus as OrderItem["status"];
+          if (it.id === Number(targetItemId)) {
+            it.status = targetItemStatus as OrderItem["status"];
           }
         }
       }

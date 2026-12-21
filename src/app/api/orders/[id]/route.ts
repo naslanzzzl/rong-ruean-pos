@@ -59,6 +59,118 @@ export async function PATCH(
       return NextResponse.json({ error: "ไม่พบออเดอร์นี้" }, { status: 404 });
     }
 
+    // Edit items / notes on an unpaid order (e.g., ingredient ran out after sending to kitchen)
+    if (Array.isArray(body.replace_items)) {
+      if (existing.payment_status === "paid") {
+        return NextResponse.json(
+          { error: "บิลนี้ชำระเงินแล้ว ไม่สามารถแก้ไขรายการได้" },
+          { status: 400 }
+        );
+      }
+
+      const settings = getSettings();
+      const rawItems = body.replace_items as Array<Record<string, unknown>>;
+
+      if (rawItems.length === 0) {
+        db.prepare("DELETE FROM order_items WHERE order_id = ?").run(orderId);
+        db.prepare("DELETE FROM order_splits WHERE order_id = ? AND status != 'paid'").run(
+          orderId
+        );
+        db.prepare(`
+          UPDATE orders SET
+            status = 'cancelled',
+            subtotal = 0,
+            service_charge = 0,
+            vat = 0,
+            total = 0,
+            note = COALESCE(?, note)
+          WHERE id = ?
+        `).run(body.note !== undefined ? String(body.note) : null, orderId);
+        syncTableStatus(existing.table_id);
+        return NextResponse.json({ order: getSingleHydratedOrder(orderId) });
+      }
+
+      db.prepare("DELETE FROM order_items WHERE order_id = ?").run(orderId);
+      const insertItem = db.prepare(`
+        INSERT INTO order_items (
+          order_id, menu_item_id, item_name, station, quantity, unit_price,
+          options_json, options_summary, item_total, status, note
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      let nextSubtotal = 0;
+      for (const it of rawItems) {
+        const qty = Math.max(1, Number(it.quantity || 1));
+        const unitPrice = Math.max(0, Number(it.unit_price || 0));
+        const optionsArr = Array.isArray(it.options) ? it.options : [];
+        const optSummary =
+          String(it.options_summary || "") ||
+          optionsArr
+            .map((o) => String((o as { choiceLabel?: string }).choiceLabel || ""))
+            .filter(Boolean)
+            .join(", ");
+        const itemTotal = Math.round(unitPrice * qty * 100) / 100;
+        nextSubtotal += itemTotal;
+        const itemStatus = ["pending", "preparing", "ready", "served"].includes(
+          String(it.status || "")
+        )
+          ? String(it.status)
+          : "pending";
+        insertItem.run(
+          orderId,
+          it.menu_item_id ? Number(it.menu_item_id) : null,
+          String(it.item_name || "เมนู").trim(),
+          it.station === "kitchen" ? "kitchen" : "bar",
+          qty,
+          unitPrice,
+          JSON.stringify(optionsArr),
+          optSummary,
+          itemTotal,
+          itemStatus,
+          String(it.note || "").trim()
+        );
+      }
+
+      nextSubtotal = Math.round(nextSubtotal * 100) / 100;
+      const netBeforeCharges = Math.max(
+        0,
+        nextSubtotal - existing.discount - existing.points_discount
+      );
+      const serviceCharge =
+        existing.order_type === "dine_in" && settings.service_charge_rate > 0
+          ? Math.round(netBeforeCharges * (settings.service_charge_rate / 100) * 100) / 100
+          : 0;
+      const vat =
+        Math.round((netBeforeCharges + serviceCharge) * (settings.vat_rate / 100) * 100) /
+        100;
+      const nextTotal = Math.round((netBeforeCharges + serviceCharge + vat) * 100) / 100;
+
+      db.prepare(`
+        UPDATE orders SET
+          subtotal = ?,
+          service_charge = ?,
+          vat = ?,
+          total = ?,
+          note = COALESCE(?, note)
+        WHERE id = ?
+      `).run(
+        nextSubtotal,
+        serviceCharge,
+        vat,
+        nextTotal,
+        body.note !== undefined ? String(body.note) : null,
+        orderId
+      );
+
+      // Clear stale unpaid splits since order total changed
+      db.prepare("DELETE FROM order_splits WHERE order_id = ? AND status != 'paid'").run(
+        orderId
+      );
+      syncTableStatus(existing.table_id);
+    } else if (body.note !== undefined && existing.payment_status !== "paid") {
+      db.prepare("UPDATE orders SET note = ? WHERE id = ?").run(String(body.note), orderId);
+    }
+
     // Link member and optionally redeem points on an unpaid order before checkout
     if (body.member_id !== undefined && existing.payment_status === "unpaid") {
       const settings = getSettings();

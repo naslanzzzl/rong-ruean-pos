@@ -8,9 +8,11 @@ import {
   Clock,
   Coffee,
   Flame,
+  Pencil,
   RefreshCw,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import EditOrderModal from "@/components/EditOrderModal";
 import type { Order, ShopSettings } from "@/lib/types";
 
 export default function KdsPage() {
@@ -18,6 +20,7 @@ export default function KdsPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [stationFilter, setStationFilter] = useState<"all" | "bar" | "kitchen">("all");
   const [lastUpdated, setLastUpdated] = useState<string>("");
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
 
   const loadKds = useCallback(async () => {
     const [sRes, oRes] = await Promise.all([
@@ -247,6 +250,18 @@ export default function KdsPage() {
                   gap: 8,
                 }}
               >
+                {ord.payment_status !== "paid" && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setEditingOrder(ord)}
+                    title="แก้ไขรายการ / ลบเมนูที่วัตถุดิบหมดก่อนจ่ายเงิน"
+                    style={{ flexShrink: 0 }}
+                  >
+                    <Pencil size={14} />
+                    แก้ไขบิล
+                  </button>
+                )}
                 {ord.status === "pending" && (
                   <button
                     type="button"
@@ -281,6 +296,18 @@ export default function KdsPage() {
             </article>
           ))}
         </div>
+      )}
+
+      {editingOrder && (
+        <EditOrderModal
+          order={editingOrder}
+          settings={settings}
+          onClose={() => setEditingOrder(null)}
+          onSaved={async () => {
+            setEditingOrder(null);
+            await loadKds();
+          }}
+        />
       )}
     </AppShell>
   );

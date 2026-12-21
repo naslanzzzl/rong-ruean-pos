@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import EditOrderModal from "@/components/EditOrderModal";
 import PaymentModal from "@/components/PaymentModal";
 import ReceiptModal from "@/components/ReceiptModal";
 import { resolveAssetUrl } from "@/lib/cloud-config";
@@ -80,6 +81,7 @@ function PosPageInner() {
   const [submitting, setSubmitting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [checkoutOrder, setCheckoutOrder] = useState<Order | null>(null);
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
 
   const showToast = (msg: string) => {
@@ -593,6 +595,15 @@ function PosPageInner() {
                         )}
                       </div>
                       <div style={{ display: "flex", gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setEditingOrder(ord)}
+                          title="แก้ไขรายการบิลที่ส่งครัวแล้ว (เช่น วัตถุดิบหมด / เปลี่ยนเมนู)"
+                        >
+                          <Pencil size={13} />
+                          แก้ไข
+                        </button>
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
@@ -1284,6 +1295,25 @@ function PosPageInner() {
                   ? ` (สมาชิกได้รับ +${paidOrder.points_earned} แต้ม)`
                   : ""
               }`
+            );
+            await loadAll();
+          }}
+        />
+      )}
+
+      {/* Edit Unpaid Sent Order Modal (e.g. out-of-stock ingredients) */}
+      {editingOrder && (
+        <EditOrderModal
+          order={editingOrder}
+          settings={settings}
+          menuItems={menuItems}
+          onClose={() => setEditingOrder(null)}
+          onSaved={async (updated) => {
+            setEditingOrder(null);
+            showToast(
+              updated.status === "cancelled"
+                ? `ยกเลิกบิล ${updated.order_no} เรียบร้อยแล้ว`
+                : `อัปเดตรายการบิล ${updated.order_no} (ยอดใหม่ ฿${updated.total.toFixed(2)}) เรียบร้อยแล้ว`
             );
             await loadAll();
           }}

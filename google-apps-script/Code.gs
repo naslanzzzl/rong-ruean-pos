@@ -1166,12 +1166,75 @@ function dispatchRoute(method, route, query, body, session) {
     }
     if (method === "PATCH") {
       let tableToSync = null;
+      let patchError = null;
       const updated = writeRowById(SHEET_NAMES.ORDERS, orderId, function (r) {
         let items = [];
         try { items = JSON.parse(String(r.items_json || "[]")); } catch (_) {}
-        if (body.itemId && body.itemStatus) {
+
+        if (Array.isArray(body.replace_items)) {
+          if (String(r.payment_status) === "paid") {
+            patchError = { __status: 400, error: "บิลนี้ชำระเงินแล้ว ไม่สามารถแก้ไขรายการได้" };
+            return r;
+          }
+          const rawItems = body.replace_items;
+          if (rawItems.length === 0) {
+            r.items_json = "[]";
+            r.splits_json = "[]";
+            r.status = "cancelled";
+            r.subtotal = 0;
+            r.service_charge = 0;
+            r.vat = 0;
+            r.total = 0;
+            r.remaining_amount = 0;
+            if (body.note !== undefined) r.note = String(body.note);
+            tableToSync = r.table_code;
+            return r;
+          }
+          const nextItems = rawItems.map(function (it, idx) {
+            const qty = Math.max(1, Number(it.quantity || 1));
+            const unitPrice = Math.max(0, Number(it.unit_price || 0));
+            const opts = Array.isArray(it.options) ? it.options : [];
+            const optSum = it.options_summary || opts.map(function (o) { return o.choiceLabel || ""; }).filter(Boolean).join(", ");
+            return {
+              id: it.id ? Number(it.id) : (orderId * 100 + idx + 1),
+              order_id: orderId,
+              menu_item_id: it.menu_item_id ? Number(it.menu_item_id) : null,
+              item_name: String(it.item_name || "เมนู"),
+              station: it.station === "kitchen" ? "kitchen" : "bar",
+              quantity: qty,
+              unit_price: unitPrice,
+              options: opts,
+              options_summary: optSum,
+              item_total: Number((unitPrice * qty).toFixed(2)),
+              status: it.status ? String(it.status) : "pending",
+              note: String(it.note || ""),
+            };
+          });
+          const nextSubtotal = Number(nextItems.reduce(function (s, i) { return s + i.item_total; }, 0).toFixed(2));
+          const afterDisc = Math.max(0, nextSubtotal - Number(r.discount || 0) - Number(r.points_discount || 0));
+          const scRate = String(r.order_type) === "dine_in" ? Number(settings.service_charge_rate || 0) : 0;
+          const sc = Number(((afterDisc * scRate) / 100).toFixed(2));
+          const vat = Number((((afterDisc + sc) * Number(settings.vat_rate || 0)) / 100).toFixed(2));
+          const nextTotal = Number((afterDisc + sc + vat).toFixed(2));
+          const paidAmt = Number(r.paid_amount || 0);
+          r.items_json = JSON.stringify(nextItems);
+          r.splits_json = "[]";
+          r.subtotal = nextSubtotal;
+          r.service_charge = sc;
+          r.vat = vat;
+          r.total = nextTotal;
+          r.remaining_amount = Math.max(0, Number((nextTotal - paidAmt).toFixed(2)));
+          if (body.note !== undefined) r.note = String(body.note);
+          items = nextItems;
+        } else if (body.note !== undefined && String(r.payment_status) !== "paid") {
+          r.note = String(body.note);
+        }
+
+        const targetItemId = body.item_id || body.itemId;
+        const targetItemStatus = body.item_status || body.itemStatus;
+        if (targetItemId && targetItemStatus) {
           items = items.map(function (it) {
-            if (Number(it.id) === Number(body.itemId)) it.status = String(body.itemStatus);
+            if (Number(it.id) === Number(targetItemId)) it.status = String(targetItemStatus);
             return it;
           });
           r.items_json = JSON.stringify(items);
@@ -1201,6 +1264,7 @@ function dispatchRoute(method, route, query, body, session) {
         tableToSync = r.table_code;
         return r;
       });
+      if (patchError) return patchError;
       if (tableToSync) syncTableOccupancy(tableToSync);
       return { order: updated ? hydrateOrderRow(updated) : null };
     }
