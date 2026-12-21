@@ -43,6 +43,11 @@ export interface ShopSettings {
   id: number;
   shop_name: string;
   shop_subtitle: string;
+  shop_description: string;
+  logo_url: string;
+  opening_hours: string;
+  social_contact: string;
+  receipt_footer: string;
   address: string;
   phone: string;
   tax_id: string;

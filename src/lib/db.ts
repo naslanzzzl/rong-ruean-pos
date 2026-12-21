@@ -31,7 +31,7 @@ declare global {
   var __cafePosSchemaVersion: number | undefined;
 }
 
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 4;
 
 function toPlain<T>(row: unknown): T {
   return JSON.parse(JSON.stringify(row)) as T;
@@ -79,6 +79,11 @@ function initSchema(db: DatabaseSync) {
       id INTEGER PRIMARY KEY CHECK (id = 1),
       shop_name TEXT NOT NULL DEFAULT 'โรงเรือน',
       shop_subtitle TEXT NOT NULL DEFAULT 'Specialty Coffee & Thai Craft Bistro',
+      shop_description TEXT NOT NULL DEFAULT 'คาเฟ่และร้านอาหารโฮมเมด บรรยากาศอบอุ่น คัดสรรเมล็ดกาแฟคั่วสดและวัตถุดิบคุณภาพทุกวัน',
+      logo_url TEXT NOT NULL DEFAULT '',
+      opening_hours TEXT NOT NULL DEFAULT 'เปิดบริการทุกวัน 08:30 – 21:00 น.',
+      social_contact TEXT NOT NULL DEFAULT 'LINE: @rongruean • Free Wi-Fi: RongRuean_Guest',
+      receipt_footer TEXT NOT NULL DEFAULT 'ขอบคุณที่แวะมาอุดหนุน โรงเรือน โอกาสหน้าเชิญใหม่นะครับ',
       address TEXT NOT NULL DEFAULT '128 ถนนสุขุมวิท แขวงคลองตันเหนือ เขตวัฒนา กรุงเทพฯ 10110',
       phone TEXT NOT NULL DEFAULT '02-123-4567',
       tax_id TEXT NOT NULL DEFAULT '0105567012345',
@@ -273,6 +278,31 @@ function runMigrations(db: DatabaseSync) {
   ensureColumn(db, "settings", "printer_port", "INTEGER NOT NULL DEFAULT 9100");
   ensureColumn(db, "settings", "printer_auto_cut", "INTEGER NOT NULL DEFAULT 1");
   ensureColumn(db, "settings", "printer_cash_drawer", "INTEGER NOT NULL DEFAULT 1");
+  ensureColumn(
+    db,
+    "settings",
+    "shop_description",
+    "TEXT NOT NULL DEFAULT 'คาเฟ่และร้านอาหารโฮมเมด บรรยากาศอบอุ่น คัดสรรเมล็ดกาแฟคั่วสดและวัตถุดิบคุณภาพทุกวัน'"
+  );
+  ensureColumn(db, "settings", "logo_url", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(
+    db,
+    "settings",
+    "opening_hours",
+    "TEXT NOT NULL DEFAULT 'เปิดบริการทุกวัน 08:30 – 21:00 น.'"
+  );
+  ensureColumn(
+    db,
+    "settings",
+    "social_contact",
+    "TEXT NOT NULL DEFAULT 'LINE: @rongruean • Free Wi-Fi: RongRuean_Guest'"
+  );
+  ensureColumn(
+    db,
+    "settings",
+    "receipt_footer",
+    "TEXT NOT NULL DEFAULT 'ขอบคุณที่แวะมาอุดหนุน โรงเรือน โอกาสหน้าเชิญใหม่นะครับ'"
+  );
 
   // Orders new columns
   ensureColumn(db, "orders", "member_id", "INTEGER REFERENCES members(id) ON DELETE SET NULL");

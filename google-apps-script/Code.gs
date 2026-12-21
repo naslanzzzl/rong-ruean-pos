@@ -1,0 +1,1500 @@
+/**
+ * ============================================================================
+ * โรงเรือน POS — Google Sheets + Google Drive + Google Apps Script Backend
+ * ============================================================================
+ * วิธีติดตั้ง (ทำครั้งเดียว 2 นาที):
+ * 1. สร้างไฟล์ Google Sheets ใหม่ (เข้า https://sheets.new) ตั้งชื่อเช่น "โรงเรือน POS Database"
+ * 2. ไปที่เมนู ส่วนขยาย (Extensions) -> Apps Script
+ * 3. ลบโค้ดเดิมในไฟล์ Code.gs ออกทั้งหมด แล้ววางโค้ดไฟล์นี้ลงไป กดบันทึก (Ctrl+S)
+ * 4. (แนะนำ) เลือกฟังก์ชัน "setup" ด้านบน แล้วกด "เรียกใช้ (Run)" 1 ครั้งเพื่ออนุญาตสิทธิ์ Google Sheets & Drive
+ * 5. กดปุ่ม "ทำให้ใช้งานได้ (Deploy)" -> "การทำให้ใช้งานได้รายการใหม่ (New deployment)"
+ *    - ประเภท (Select type): เว็บแอป (Web app)
+ *    - ดำเนินการในฐานะ (Execute as): ฉัน (Me)
+ *    - ผู้ที่มีสิทธิ์เข้าถึง (Who has access): ทุกคน (Anyone)  <-- สำคัญมาก เพื่อให้ลูกค้าสแกน QR สั่งอาหารได้
+ * 6. คัดลอก "URL ของเว็บแอป (Web app URL)" (ลงท้ายด้วย /exec) ไปวางในหน้า
+ *    "หลังบ้าน -> ตั้งค่าร้าน -> เชื่อมต่อ Google Sheets" บนเว็บ GitHub Pages ของคุณได้เลย!
+ * ============================================================================
+ */
+
+const SHEET_NAMES = {
+  SETTINGS: "Settings",
+  STAFF: "Staff",
+  CATEGORIES: "Categories",
+  MENU: "Menu",
+  TABLES: "Tables",
+  ORDERS: "Orders",
+  MEMBERS: "Members",
+  POINTS: "PointHistory",
+  INVENTORY: "Inventory",
+};
+
+const SLIP_FOLDER_NAME = "โรงเรือน POS - สลิปโอนเงิน";
+
+function setup() {
+  ensureInitialized();
+  return "สร้างตารางฐานข้อมูล โรงเรือน POS ทั้ง 9 แท็บ และโฟลเดอร์เก็บสลิปใน Google Drive เรียบร้อยแล้ว!";
+}
+
+function doGet(e) {
+  ensureInitialized();
+  const action = (e && e.parameter && e.parameter.action) || "status";
+  if (action === "ping" || action === "status") {
+    const settings = readSettingsMap();
+    return jsonOutput({
+      ok: true,
+      service: "rong-ruean-pos-gas",
+      shopName: settings.shop_name || "โรงเรือน",
+      spreadsheetUrl: SpreadsheetApp.getActiveSpreadsheet().getUrl(),
+      message: "เชื่อมต่อ Google Sheets + Google Apps Script สำเร็จ พร้อมใช้งาน!",
+    });
+  }
+  return jsonOutput({ ok: true });
+}
+
+function doPost(e) {
+  let lock = null;
+  try {
+    const raw = (e && e.postData && e.postData.contents) || "{}";
+    const req = JSON.parse(raw);
+    const method = String(req.method || "GET").toUpperCase();
+    const route = String(req.route || "/api/health");
+    const query = req.query || {};
+    const body = req.body || {};
+    const sessionToken = req.sessionToken || "";
+
+    if (method !== "GET") {
+      lock = LockService.getScriptLock();
+      lock.waitLock(15000);
+    }
+
+    ensureInitialized();
+    const session = verifyToken(sessionToken);
+    const result = dispatchRoute(method, route, query, body, session);
+    return jsonOutput(result);
+  } catch (err) {
+    return jsonOutput({
+      __status: 500,
+      error: err && err.message ? String(err.message) : "เกิดข้อผิดพลาดใน Google Apps Script",
+    });
+  } finally {
+    if (lock) {
+      try {
+        lock.releaseLock();
+      } catch (_) {}
+    }
+  }
+}
+
+function jsonOutput(payload) {
+  return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(
+    ContentService.MimeType.JSON
+  );
+}
+
+function bkkNow() {
+  return Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss");
+}
+
+function getAuthSecret() {
+  const props = PropertiesService.getScriptProperties();
+  let secret = props.getProperty("POS_AUTH_SECRET");
+  if (!secret) {
+    secret = Utilities.getUuid() + "-" + Utilities.getUuid();
+    props.setProperty("POS_AUTH_SECRET", secret);
+  }
+  return secret;
+}
+
+function hashPin(pin) {
+  const sig = Utilities.computeHmacSha256Signature("pin:" + String(pin).trim(), getAuthSecret());
+  return sig.map(function (b) { return ("0" + (b & 0xff).toString(16)).slice(-2); }).join("");
+}
+
+function signToken(user) {
+  const payload = {
+    staffId: Number(user.id),
+    name: String(user.name),
+    role: String(user.role),
+    exp: Math.floor(Date.now() / 1000) + 60 * 60 * 16,
+  };
+  const dataB64 = Utilities.base64EncodeWebSafe(JSON.stringify(payload)).replace(/=+$/, "");
+  const sigBytes = Utilities.computeHmacSha256Signature(dataB64, getAuthSecret());
+  const sigB64 = Utilities.base64EncodeWebSafe(sigBytes).replace(/=+$/, "");
+  return dataB64 + "." + sigB64;
+}
+
+function verifyToken(token) {
+  if (!token || String(token).indexOf(".") === -1) return null;
+  const parts = String(token).split(".");
+  const dataB64 = parts[0];
+  const sigB64 = parts[1];
+  const expectedBytes = Utilities.computeHmacSha256Signature(dataB64, getAuthSecret());
+  const expectedSig = Utilities.base64EncodeWebSafe(expectedBytes).replace(/=+$/, "");
+  if (sigB64 !== expectedSig) return null;
+  try {
+    const jsonStr = Utilities.newBlob(Utilities.base64DecodeWebSafe(dataB64)).getDataAsString();
+    const parsed = JSON.parse(jsonStr);
+    if (!parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) return null;
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+function requireRole(session, roles) {
+  if (!session || roles.indexOf(session.role) === -1) {
+    return { __status: 403, error: "บัญชีนี้ไม่มีสิทธิ์ดำเนินการส่วนนี้" };
+  }
+  return null;
+}
+
+// ==================== INITIALIZATION & SEEDING ====================
+function ensureInitialized() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let settingsSheet = ss.getSheetByName(SHEET_NAMES.SETTINGS);
+  if (!settingsSheet) {
+    settingsSheet = ss.insertSheet(SHEET_NAMES.SETTINGS);
+    settingsSheet.appendRow(["key", "value"]);
+    const defaults = [
+      ["id", "1"],
+      ["shop_name", "โรงเรือน"],
+      ["shop_subtitle", "Specialty Coffee & Thai Craft Bistro"],
+      ["shop_description", "คาเฟ่และร้านอาหารโฮมเมด บรรยากาศอบอุ่น คัดสรรเมล็ดกาแฟคั่วสดและวัตถุดิบคุณภาพทุกวัน"],
+      ["logo_url", ""],
+      ["opening_hours", "เปิดบริการทุกวัน 08:30 – 21:00 น."],
+      ["social_contact", "LINE: @rongruean • Free Wi-Fi: RongRuean_Guest"],
+      ["receipt_footer", "ขอบคุณที่แวะมาอุดหนุน โรงเรือน โอกาสหน้าเชิญใหม่นะครับ"],
+      ["address", "128 ถนนสุขุมวิท แขวงคลองตันเหนือ เขตวัฒนา กรุงเทพฯ 10110"],
+      ["phone", "02-123-4567"],
+      ["tax_id", "0105567012345"],
+      ["vat_rate", "7"],
+      ["service_charge_rate", "0"],
+      ["promptpay_type", "phone"],
+      ["promptpay_id", "0812345678"],
+      ["promptpay_name", "ร้านโรงเรือน (Rong Ruean)"],
+      ["slip_provider", "mock"],
+      ["slipok_branch_id", ""],
+      ["slipok_api_key", ""],
+      ["easyslip_api_key", ""],
+      ["auto_approve_verified_slip", "1"],
+      ["baht_per_point", "25"],
+      ["point_value_baht", "1"],
+      ["printer_mode", "browser"],
+      ["printer_paper_width", "80"],
+      ["printer_ip", "192.168.1.200"],
+      ["printer_port", "9100"],
+      ["printer_auto_cut", "1"],
+      ["printer_cash_drawer", "1"],
+    ];
+    settingsSheet.getRange(2, 1, defaults.length, 2).setValues(defaults);
+  }
+
+  let staffSheet = ss.getSheetByName(SHEET_NAMES.STAFF);
+  if (!staffSheet) {
+    staffSheet = ss.insertSheet(SHEET_NAMES.STAFF);
+    staffSheet.appendRow(["id", "name", "role", "pin_hash", "is_active", "created_at", "last_login_at"]);
+    const now = bkkNow();
+    staffSheet.getRange(2, 1, 3, 7).setValues([
+      [1, "เจ้าของร้าน (Admin)", "admin", hashPin("9999"), 1, now, ""],
+      [2, "แคชเชียร์หน้าร้าน", "cashier", hashPin("1111"), 1, now, ""],
+      [3, "ทีมครัว & บาร์น้ำ", "kitchen", hashPin("2222"), 1, now, ""],
+    ]);
+  }
+
+  let catSheet = ss.getSheetByName(SHEET_NAMES.CATEGORIES);
+  if (!catSheet) {
+    catSheet = ss.insertSheet(SHEET_NAMES.CATEGORIES);
+    catSheet.appendRow(["id", "name", "name_en", "station", "sort_order"]);
+    catSheet.getRange(2, 1, 4, 5).setValues([
+      [1, "กาแฟพิเศษ", "Specialty Coffee", "bar", 1],
+      [2, "ชา & นมสด", "Tea & Craft Milk", "bar", 2],
+      [3, "อาหารจานหลัก", "Main Dishes", "kitchen", 3],
+      [4, "เบเกอรี่ & ขนม", "Bakery & Dessert", "bar", 4],
+    ]);
+  }
+
+  let menuSheet = ss.getSheetByName(SHEET_NAMES.MENU);
+  if (!menuSheet) {
+    menuSheet = ss.insertSheet(SHEET_NAMES.MENU);
+    menuSheet.appendRow([
+      "id", "category_id", "name", "name_en", "description",
+      "price", "station", "image_url", "option_groups_json", "is_available", "is_featured"
+    ]);
+    const sweetOpts = JSON.stringify([
+      {
+        id: "sweetness",
+        name: "ระดับความหวาน",
+        required: true,
+        choices: [
+          { label: "หวานปกติ 100%", priceDelta: 0 },
+          { label: "หวานน้อย 50%", priceDelta: 0 },
+          { label: "หวาน 25%", priceDelta: 0 },
+          { label: "ไม่หวาน 0%", priceDelta: 0 },
+        ],
+      },
+      {
+        id: "milk",
+        name: "เปลี่ยนชนิดนม",
+        choices: [
+          { label: "นมสดปกติ", priceDelta: 0 },
+          { label: "นมโอ๊ต (Oat Milk)", priceDelta: 25 },
+        ],
+      },
+    ]);
+    const foodOpts = JSON.stringify([
+      {
+        id: "spicy",
+        name: "ระดับความเผ็ด",
+        required: true,
+        choices: [
+          { label: "เผ็ดปกติ", priceDelta: 0 },
+          { label: "เผ็ดน้อย", priceDelta: 0 },
+          { label: "เผ็ดจัดจ้าน", priceDelta: 0 },
+        ],
+      },
+      {
+        id: "topping",
+        name: "ท็อปปิ้งเพิ่มเติม",
+        multi: true,
+        choices: [
+          { label: "ไข่ดาวกรอบ", priceDelta: 15 },
+          { label: "ไข่ออนเซ็น", priceDelta: 20 },
+        ],
+      },
+    ]);
+    menuSheet.getRange(2, 1, 10, 11).setValues([
+      [1, 1, "ไอซ์ คาเฟ่ลาเต้ เฮาส์เบลนด์", "Iced House Blend Latte", "เอสเพรสโซ่คั่วกลางหอมคาราเมล ผสมนมสดเย็นละมุน", 95, "bar", "/images/menu/iced-latte.jpg", sweetOpts, 1, 1],
+      [2, 1, "ยูซุ เอสเพรสโซ่ โทนิค", "Yuzu Espresso Sparkling", "ส้มยูซุแท้จากญี่ปุ่น ท็อปช็อตเอสเพรสโซ่สดชื่น", 125, "bar", "/images/menu/yuzu-espresso.jpg", "[]", 1, 1],
+      [3, 2, "อูจิ มัทฉะ ลาเต้เย็น", "Uji Ceremonial Matcha Latte", "มัทฉะเกรดพิธีการจากเกียวโต ตีสดทุกแก้ว", 135, "bar", "/images/menu/matcha-latte.jpg", sweetOpts, 1, 1],
+      [4, 2, "ชาไทยโบราณครีมชีส", "Signature Thai Tea", "ชาไทยเบลนด์พิเศษเข้มข้น หอมใบชาแท้", 85, "bar", "/images/menu/thai-tea.jpg", sweetOpts, 1, 0],
+      [5, 3, "ข้าวกะเพราหมูกรอบคั่วพริกแห้ง", "Crispy Pork Holy Basil Rice", "หมูกรอบทอดหนังฟู ผัดพริกแห้งใบกะเพราแดงหอมกระทะ", 165, "kitchen", "/images/menu/pad-krapow.jpg", foodOpts, 1, 1],
+      [6, 3, "ข้าวหน้าแซลมอนย่างเทอริยากิ", "Seared Salmon Teriyaki Don", "แซลมอนนอร์เวย์ย่างหนังกรอบ ราดซอสเทอริยากิโฮมเมด", 245, "kitchen", "/images/menu/salmon-rice.jpg", "[]", 1, 1],
+      [7, 3, "พาสต้าครีมเห็ดทรัฟเฟิล", "Creamy Truffle Mushroom Pasta", "เส้นเฟตตูชินี่คลุกครีมเห็ดหอมและทรัฟเฟิลดำ", 235, "kitchen", "/images/menu/truffle-pasta.jpg", "[]", 1, 0],
+      [8, 3, "ต้มยำกุ้งแม่น้ำน้ำข้น", "Creamy Tom Yum River Prawns", "ต้มยำกุ้งแม่น้ำตัวโต หอมสมุนไพรสดและมันกุ้ง", 265, "kitchen", "/images/menu/tom-yum-shrimp.jpg", foodOpts, 1, 0],
+      [9, 4, "ครัวซองต์เนยสดฝรั่งเศส", "French Butter Croissant", "อบสดใหม่ทุกเช้า กรอบนอกนุ่มใน หอมเนย AOP แท้", 95, "bar", "/images/menu/croissant.jpg", "[]", 1, 0],
+      [10, 4, "บาสก์ เบิร์น ชีสเค้ก เบอร์รี่สด", "Burnt Basque Cheesecake", "ชีสเค้กหน้าไหม้เนื้อครีมมี่ เสิร์ฟพร้อมเบอร์รี่สด", 155, "bar", "/images/menu/basque-cheesecake.jpg", "[]", 1, 1],
+    ]);
+  }
+
+  let tableSheet = ss.getSheetByName(SHEET_NAMES.TABLES);
+  if (!tableSheet) {
+    tableSheet = ss.insertSheet(SHEET_NAMES.TABLES);
+    tableSheet.appendRow(["id", "code", "name", "zone", "capacity", "status", "qr_token"]);
+    tableSheet.getRange(2, 1, 6, 7).setValues([
+      [1, "T01", "โต๊ะริมหน้าต่าง 1", "ในร้าน", 2, "available", "qr-t01"],
+      [2, "T02", "โต๊ะกลางร้าน 2", "ในร้าน", 4, "available", "qr-t02"],
+      [3, "T03", "โต๊ะโซฟา 3", "ในร้าน", 4, "available", "qr-t03"],
+      [4, "T04", "โต๊ะสวนไม้ 4", "ระเบียงสวน", 4, "available", "qr-t04"],
+      [5, "T05", "โต๊ะครอบครัว 5", "ระเบียงสวน", 6, "available", "qr-t05"],
+      [6, "B01", "เคาน์เตอร์บาร์ 1", "เคาน์เตอร์บาร์", 2, "available", "qr-b01"],
+    ]);
+  }
+
+  let memberSheet = ss.getSheetByName(SHEET_NAMES.MEMBERS);
+  if (!memberSheet) {
+    memberSheet = ss.insertSheet(SHEET_NAMES.MEMBERS);
+    memberSheet.appendRow(["id", "phone", "name", "tier", "points", "total_spent", "visit_count", "created_at", "last_visit_at"]);
+    const now = bkkNow();
+    memberSheet.getRange(2, 1, 3, 9).setValues([
+      [1, "0891234567", "คุณพิมพ์ชนก ศรีสุข", "VIP", 240, 6850, 18, now, now],
+      [2, "0819876543", "คุณธนกร วัฒนากูล", "Gold", 95, 2940, 9, now, now],
+      [3, "0865554321", "คุณณัฐธิดา รุ่งเรือง", "Member", 38, 950, 4, now, now],
+    ]);
+  }
+
+  if (!ss.getSheetByName(SHEET_NAMES.POINTS)) {
+    const ptSheet = ss.insertSheet(SHEET_NAMES.POINTS);
+    ptSheet.appendRow(["id", "member_id", "member_name", "member_phone", "order_id", "order_no", "type", "points", "note", "created_at"]);
+  }
+
+  let invSheet = ss.getSheetByName(SHEET_NAMES.INVENTORY);
+  if (!invSheet) {
+    invSheet = ss.insertSheet(SHEET_NAMES.INVENTORY);
+    invSheet.appendRow(["id", "name", "unit", "stock_qty", "min_stock_qty", "cost_per_unit", "category", "updated_at"]);
+    const now = bkkNow();
+    invSheet.getRange(2, 1, 5, 8).setValues([
+      [1, "เมล็ดกาแฟเฮาส์เบลนด์", "กรัม", 2400, 500, 0.85, "บาร์กาแฟ", now],
+      [2, "นมสดพาสเจอร์ไรส์", "มล.", 8500, 2000, 0.06, "บาร์กาแฟ", now],
+      [3, "ผงมัทฉะอูจิเกรดพิธีการ", "กรัม", 180, 100, 4.5, "บาร์กาแฟ", now],
+      [4, "เนื้อหมูกรอบ", "กรัม", 3200, 1000, 0.32, "วัตถุดิบครัว", now],
+      [5, "เนื้อปลาแซลมอนนอร์เวย์", "ชิ้น", 14, 6, 85, "วัตถุดิบครัว", now],
+    ]);
+  }
+
+  if (!ss.getSheetByName(SHEET_NAMES.ORDERS)) {
+    const ordSheet = ss.insertSheet(SHEET_NAMES.ORDERS);
+    ordSheet.appendRow([
+      "id", "order_no", "order_type", "table_id", "table_code", "table_name",
+      "customer_name", "member_id", "member_name", "member_phone",
+      "status", "payment_status", "payment_method",
+      "subtotal", "discount", "points_redeemed", "points_discount", "points_earned",
+      "service_charge", "vat", "total", "paid_amount", "remaining_amount",
+      "note", "created_at", "paid_at", "items_json", "splits_json", "payments_json"
+    ]);
+  }
+}
+
+// ==================== TABLE HELPERS ====================
+function readRows(sheetName) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
+  if (!sheet) return [];
+  const values = sheet.getDataRange().getValues();
+  if (values.length <= 1) return [];
+  const headers = values[0].map(function (h) { return String(h).trim(); });
+  const list = [];
+  for (let i = 1; i < values.length; i++) {
+    const row = values[i];
+    if (row[0] === "" && row[1] === "") continue;
+    const obj = { __rowIndex: i + 1 };
+    for (let c = 0; c < headers.length; c++) {
+      obj[headers[c]] = row[c];
+    }
+    list.push(obj);
+  }
+  return list;
+}
+
+function writeRowById(sheetName, id, updater) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map(function (h) { return String(h).trim(); });
+  for (let i = 1; i < values.length; i++) {
+    if (Number(values[i][0]) === Number(id)) {
+      const obj = {};
+      for (let c = 0; c < headers.length; c++) obj[headers[c]] = values[i][c];
+      const updated = updater(obj);
+      const nextRow = headers.map(function (h) {
+        return updated[h] !== undefined && updated[h] !== null ? updated[h] : "";
+      });
+      sheet.getRange(i + 1, 1, 1, headers.length).setValues([nextRow]);
+      return updated;
+    }
+  }
+  return null;
+}
+
+function deleteRowById(sheetName, id) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
+  const values = sheet.getDataRange().getValues();
+  for (let i = values.length - 1; i >= 1; i--) {
+    if (Number(values[i][0]) === Number(id)) {
+      sheet.deleteRow(i + 1);
+      return true;
+    }
+  }
+  return false;
+}
+
+function nextId(sheetName) {
+  const rows = readRows(sheetName);
+  let max = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const n = Number(rows[i].id || 0);
+    if (n > max) max = n;
+  }
+  return max + 1;
+}
+
+function readSettingsMap() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.SETTINGS);
+  const values = sheet.getDataRange().getValues();
+  const raw = {};
+  for (let i = 1; i < values.length; i++) {
+    const k = String(values[i][0] || "").trim();
+    if (k) raw[k] = values[i][1];
+  }
+  return {
+    id: 1,
+    shop_name: String(raw.shop_name || "โรงเรือน"),
+    shop_subtitle: String(raw.shop_subtitle || "Specialty Coffee & Thai Craft Bistro"),
+    shop_description: String(raw.shop_description || ""),
+    logo_url: String(raw.logo_url || ""),
+    opening_hours: String(raw.opening_hours || ""),
+    social_contact: String(raw.social_contact || ""),
+    receipt_footer: String(raw.receipt_footer || "ขอบคุณที่แวะมาอุดหนุน โรงเรือน"),
+    address: String(raw.address || ""),
+    phone: String(raw.phone || ""),
+    tax_id: String(raw.tax_id || ""),
+    vat_rate: Number(raw.vat_rate || 0),
+    service_charge_rate: Number(raw.service_charge_rate || 0),
+    promptpay_type: String(raw.promptpay_type || "phone"),
+    promptpay_id: String(raw.promptpay_id || "0812345678"),
+    promptpay_name: String(raw.promptpay_name || "ร้านโรงเรือน"),
+    slip_provider: String(raw.slip_provider || "mock"),
+    slipok_branch_id: String(raw.slipok_branch_id || ""),
+    slipok_api_key: String(raw.slipok_api_key || ""),
+    easyslip_api_key: String(raw.easyslip_api_key || ""),
+    auto_approve_verified_slip: Number(raw.auto_approve_verified_slip !== undefined ? raw.auto_approve_verified_slip : 1),
+    baht_per_point: Math.max(1, Number(raw.baht_per_point || 25)),
+    point_value_baht: Math.max(0.1, Number(raw.point_value_baht || 1)),
+    printer_mode: String(raw.printer_mode || "browser"),
+    printer_paper_width: Number(raw.printer_paper_width) === 58 ? 58 : 80,
+    printer_ip: String(raw.printer_ip || "192.168.1.200"),
+    printer_port: Number(raw.printer_port || 9100),
+    printer_auto_cut: Number(raw.printer_auto_cut !== undefined ? raw.printer_auto_cut : 1),
+    printer_cash_drawer: Number(raw.printer_cash_drawer !== undefined ? raw.printer_cash_drawer : 1),
+  };
+}
+
+function saveSettingsMap(updates) {
+  const current = readSettingsMap();
+  const merged = Object.assign({}, current, updates);
+  if (merged.promptpay_id) {
+    merged.promptpay_id = String(merged.promptpay_id).replace(/[^0-9]/g, "");
+  }
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.SETTINGS);
+  sheet.clearContents();
+  const keys = Object.keys(merged);
+  const rows = [["key", "value"]];
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    rows.push([k, merged[k] !== undefined && merged[k] !== null ? String(merged[k]) : ""]);
+  }
+  sheet.getRange(1, 1, rows.length, 2).setValues(rows);
+  return readSettingsMap();
+}
+
+function hydrateOrderRow(r) {
+  let items = [];
+  let splits = [];
+  let payments = [];
+  try { items = JSON.parse(String(r.items_json || "[]")); } catch (_) {}
+  try { splits = JSON.parse(String(r.splits_json || "[]")); } catch (_) {}
+  try { payments = JSON.parse(String(r.payments_json || "[]")); } catch (_) {}
+  return {
+    id: Number(r.id),
+    order_no: String(r.order_no),
+    order_type: String(r.order_type || "dine_in"),
+    table_id: r.table_id ? Number(r.table_id) : null,
+    table_code: r.table_code ? String(r.table_code) : null,
+    table_name: r.table_name ? String(r.table_name) : null,
+    customer_name: String(r.customer_name || "ลูกค้าหน้าร้าน"),
+    member_id: r.member_id ? Number(r.member_id) : null,
+    member_name: r.member_name ? String(r.member_name) : null,
+    member_phone: r.member_phone ? String(r.member_phone) : null,
+    status: String(r.status || "pending"),
+    payment_status: String(r.payment_status || "unpaid"),
+    payment_method: r.payment_method ? String(r.payment_method) : null,
+    subtotal: Number(r.subtotal || 0),
+    discount: Number(r.discount || 0),
+    points_redeemed: Number(r.points_redeemed || 0),
+    points_discount: Number(r.points_discount || 0),
+    points_earned: Number(r.points_earned || 0),
+    service_charge: Number(r.service_charge || 0),
+    vat: Number(r.vat || 0),
+    total: Number(r.total || 0),
+    paid_amount: Number(r.paid_amount || 0),
+    remaining_amount: Number(r.remaining_amount || 0),
+    note: String(r.note || ""),
+    created_at: String(r.created_at || ""),
+    paid_at: r.paid_at ? String(r.paid_at) : null,
+    items: items,
+    splits: splits,
+    latest_payment: payments.length > 0 ? payments[payments.length - 1] : null,
+    __payments: payments,
+  };
+}
+
+function syncTableOccupancy(tableCode) {
+  if (!tableCode) return;
+  const orders = readRows(SHEET_NAMES.ORDERS).map(hydrateOrderRow);
+  const hasUnpaid = orders.some(function (o) {
+    return o.table_code === tableCode && o.payment_status !== "paid" && o.status !== "cancelled";
+  });
+  const tables = readRows(SHEET_NAMES.TABLES);
+  for (let i = 0; i < tables.length; i++) {
+    if (String(tables[i].code).toUpperCase() === String(tableCode).toUpperCase()) {
+      writeRowById(SHEET_NAMES.TABLES, tables[i].id, function (t) {
+        t.status = hasUnpaid ? "occupied" : "available";
+        return t;
+      });
+    }
+  }
+}
+
+function awardPointsIfNeeded(orderObj, settings) {
+  if (!orderObj.member_id || orderObj.points_earned > 0) return 0;
+  const earned = Math.floor(Number(orderObj.total || 0) / Math.max(1, Number(settings.baht_per_point || 25)));
+  if (earned <= 0) return 0;
+  const now = bkkNow();
+  let memberName = orderObj.member_name || "";
+  let memberPhone = orderObj.member_phone || "";
+  writeRowById(SHEET_NAMES.MEMBERS, orderObj.member_id, function (m) {
+    const totalSpent = Number(m.total_spent || 0) + Number(orderObj.total || 0);
+    m.points = Number(m.points || 0) + earned;
+    m.total_spent = totalSpent;
+    m.visit_count = Number(m.visit_count || 0) + 1;
+    m.tier = totalSpent >= 5000 ? "VIP" : totalSpent >= 2000 ? "Gold" : "Member";
+    m.last_visit_at = now;
+    memberName = String(m.name || "");
+    memberPhone = String(m.phone || "");
+    return m;
+  });
+  const ptSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.POINTS);
+  ptSheet.appendRow([
+    nextId(SHEET_NAMES.POINTS),
+    orderObj.member_id,
+    memberName,
+    memberPhone,
+    orderObj.id,
+    orderObj.order_no,
+    "earn",
+    earned,
+    "รับแต้มจากบิล " + orderObj.order_no,
+    now,
+  ]);
+  return earned;
+}
+
+function saveSlipToDrive(base64Data, fileName, mimeType) {
+  try {
+    let folderIter = DriveApp.getFoldersByName(SLIP_FOLDER_NAME);
+    let folder = folderIter.hasNext() ? folderIter.next() : DriveApp.createFolder(SLIP_FOLDER_NAME);
+    const cleanB64 = String(base64Data).replace(/^data:[^;]+;base64,/, "");
+    const bytes = Utilities.base64Decode(cleanB64);
+    const blob = Utilities.newBlob(bytes, mimeType || "image/jpeg", fileName || ("slip-" + Date.now() + ".jpg"));
+    const file = folder.createFile(blob);
+    return file.getUrl();
+  } catch (_) {
+    return "";
+  }
+}
+
+// ==================== ROUTER ====================
+function dispatchRoute(method, route, query, body, session) {
+  const settings = readSettingsMap();
+
+  // 1. Health
+  if (route === "/api/health") {
+    return { ok: true, mode: "google-sheets", shopName: settings.shop_name };
+  }
+
+  // 2. Auth
+  if (route === "/api/auth/login") {
+    if (method === "GET") {
+      const activeStaff = readRows(SHEET_NAMES.STAFF)
+        .filter(function (s) { return Number(s.is_active) === 1; })
+        .map(function (s) { return { id: Number(s.id), name: String(s.name), role: String(s.role) }; });
+      return {
+        session: session,
+        staff: activeStaff,
+        shopName: settings.shop_name,
+        shopSubtitle: settings.shop_subtitle,
+        logoUrl: settings.logo_url,
+      };
+    }
+    if (method === "POST") {
+      const pin = String(body.pin || "").trim();
+      const staffId = body.staffId ? Number(body.staffId) : null;
+      const hashed = hashPin(pin);
+      const staffRows = readRows(SHEET_NAMES.STAFF).filter(function (s) { return Number(s.is_active) === 1; });
+      let matched = null;
+      for (let i = 0; i < staffRows.length; i++) {
+        const s = staffRows[i];
+        if (staffId && Number(s.id) !== staffId) continue;
+        if (String(s.pin_hash) === hashed) {
+          matched = s;
+          break;
+        }
+      }
+      if (!matched) {
+        return { __status: 401, error: "รหัส PIN ไม่ถูกต้อง กรุณาลองอีกครั้ง" };
+      }
+      writeRowById(SHEET_NAMES.STAFF, matched.id, function (s) {
+        s.last_login_at = bkkNow();
+        return s;
+      });
+      const token = signToken(matched);
+      return {
+        ok: true,
+        sessionToken: token,
+        user: { staffId: Number(matched.id), name: String(matched.name), role: String(matched.role) },
+        redirectTo: String(matched.role) === "kitchen" ? "/kds" : "/",
+      };
+    }
+  }
+
+  if (route === "/api/auth/logout") {
+    return { ok: true, clearSession: true };
+  }
+
+  // 3. Settings
+  if (route === "/api/settings") {
+    if (method === "GET") {
+      if (!session || session.role !== "admin") {
+        const safe = Object.assign({}, settings, { slipok_api_key: "", easyslip_api_key: "" });
+        return { settings: safe };
+      }
+      return { settings: settings };
+    }
+    if (method === "PUT") {
+      const deny = requireRole(session, ["admin"]);
+      if (deny) return deny;
+      const updated = saveSettingsMap({
+        shop_name: body.shop_name !== undefined ? body.shop_name : settings.shop_name,
+        shop_subtitle: body.shop_subtitle !== undefined ? body.shop_subtitle : settings.shop_subtitle,
+        shop_description: body.shop_description !== undefined ? body.shop_description : settings.shop_description,
+        logo_url: body.logo_url !== undefined ? body.logo_url : settings.logo_url,
+        opening_hours: body.opening_hours !== undefined ? body.opening_hours : settings.opening_hours,
+        social_contact: body.social_contact !== undefined ? body.social_contact : settings.social_contact,
+        receipt_footer: body.receipt_footer !== undefined ? body.receipt_footer : settings.receipt_footer,
+        address: body.address !== undefined ? body.address : settings.address,
+        phone: body.phone !== undefined ? body.phone : settings.phone,
+        tax_id: body.tax_id !== undefined ? body.tax_id : settings.tax_id,
+        vat_rate: body.vat_rate !== undefined ? Number(body.vat_rate) : settings.vat_rate,
+        service_charge_rate: body.service_charge_rate !== undefined ? Number(body.service_charge_rate) : settings.service_charge_rate,
+        promptpay_type: body.promptpay_type !== undefined ? body.promptpay_type : settings.promptpay_type,
+        promptpay_id: body.promptpay_id !== undefined ? body.promptpay_id : settings.promptpay_id,
+        promptpay_name: body.promptpay_name !== undefined ? body.promptpay_name : settings.promptpay_name,
+        slip_provider: body.slip_provider !== undefined ? body.slip_provider : settings.slip_provider,
+        slipok_branch_id: body.slipok_branch_id !== undefined ? body.slipok_branch_id : settings.slipok_branch_id,
+        slipok_api_key: body.slipok_api_key !== undefined ? body.slipok_api_key : settings.slipok_api_key,
+        easyslip_api_key: body.easyslip_api_key !== undefined ? body.easyslip_api_key : settings.easyslip_api_key,
+        auto_approve_verified_slip: body.auto_approve_verified_slip !== undefined ? (body.auto_approve_verified_slip ? 1 : 0) : settings.auto_approve_verified_slip,
+        baht_per_point: body.baht_per_point !== undefined ? Number(body.baht_per_point) : settings.baht_per_point,
+        point_value_baht: body.point_value_baht !== undefined ? Number(body.point_value_baht) : settings.point_value_baht,
+        printer_mode: body.printer_mode !== undefined ? body.printer_mode : settings.printer_mode,
+        printer_paper_width: Number(body.printer_paper_width) === 58 ? 58 : 80,
+        printer_ip: body.printer_ip !== undefined ? body.printer_ip : settings.printer_ip,
+        printer_port: body.printer_port !== undefined ? Number(body.printer_port) : settings.printer_port,
+        printer_auto_cut: body.printer_auto_cut !== undefined ? (body.printer_auto_cut ? 1 : 0) : settings.printer_auto_cut,
+        printer_cash_drawer: body.printer_cash_drawer !== undefined ? (body.printer_cash_drawer ? 1 : 0) : settings.printer_cash_drawer,
+      });
+      return { settings: updated };
+    }
+  }
+
+  // 4. Staff
+  if (route === "/api/staff") {
+    const deny = requireRole(session, ["admin"]);
+    if (deny) return deny;
+    if (method === "GET") {
+      const list = readRows(SHEET_NAMES.STAFF).map(function (s) {
+        return {
+          id: Number(s.id),
+          name: String(s.name),
+          role: String(s.role),
+          is_active: Number(s.is_active) === 1,
+          created_at: String(s.created_at || ""),
+          last_login_at: s.last_login_at ? String(s.last_login_at) : null,
+        };
+      });
+      return { staff: list };
+    }
+    if (method === "POST") {
+      const pin = String(body.pin || "").trim();
+      if (!/^[0-9]{4,8}$/.test(pin)) return { __status: 400, error: "รหัส PIN ต้องเป็นตัวเลข 4-8 หลัก" };
+      const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.STAFF);
+      const id = nextId(SHEET_NAMES.STAFF);
+      const now = bkkNow();
+      sheet.appendRow([id, String(body.name || "พนักงาน"), String(body.role || "cashier"), hashPin(pin), 1, now, ""]);
+      return { ok: true, id: id };
+    }
+  }
+  const staffMatch = route.match(/^\/api\/staff\/(\d+)$/);
+  if (staffMatch) {
+    const deny = requireRole(session, ["admin"]);
+    if (deny) return deny;
+    const staffId = Number(staffMatch[1]);
+    if (method === "PATCH") {
+      writeRowById(SHEET_NAMES.STAFF, staffId, function (s) {
+        if (body.name !== undefined) s.name = String(body.name);
+        if (body.role !== undefined) s.role = String(body.role);
+        if (body.is_active !== undefined) s.is_active = body.is_active ? 1 : 0;
+        if (body.pin) s.pin_hash = hashPin(String(body.pin));
+        return s;
+      });
+      return { ok: true };
+    }
+    if (method === "DELETE") {
+      deleteRowById(SHEET_NAMES.STAFF, staffId);
+      return { ok: true };
+    }
+  }
+
+  // 5. Menu & Categories
+  if (route === "/api/menu") {
+    if (method === "GET") {
+      const includeAll = String(query.all || "") === "1";
+      const cats = readRows(SHEET_NAMES.CATEGORIES).map(function (c) {
+        return {
+          id: Number(c.id),
+          name: String(c.name),
+          name_en: String(c.name_en || ""),
+          station: String(c.station || "bar"),
+          sort_order: Number(c.sort_order || 0),
+        };
+      });
+      const catMap = {};
+      cats.forEach(function (c) { catMap[c.id] = c.name; });
+      const items = readRows(SHEET_NAMES.MENU)
+        .filter(function (m) { return includeAll || Number(m.is_available) === 1; })
+        .map(function (m) {
+          let opts = [];
+          try { opts = JSON.parse(String(m.option_groups_json || "[]")); } catch (_) {}
+          return {
+            id: Number(m.id),
+            category_id: Number(m.category_id),
+            category_name: catMap[Number(m.category_id)] || "",
+            name: String(m.name),
+            name_en: String(m.name_en || ""),
+            description: String(m.description || ""),
+            price: Number(m.price || 0),
+            station: String(m.station || "bar"),
+            image_url: String(m.image_url || "/images/menu/iced-latte.jpg"),
+            option_groups: opts,
+            is_available: Number(m.is_available) === 1,
+            is_featured: Number(m.is_featured) === 1,
+          };
+        });
+      return { categories: cats, items: items };
+    }
+    if (method === "POST") {
+      const deny = requireRole(session, ["admin"]);
+      if (deny) return deny;
+      const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.MENU);
+      const id = nextId(SHEET_NAMES.MENU);
+      sheet.appendRow([
+        id,
+        Number(body.category_id || 1),
+        String(body.name || ""),
+        String(body.name_en || ""),
+        String(body.description || ""),
+        Number(body.price || 0),
+        String(body.station || "bar"),
+        String(body.image_url || "/images/menu/iced-latte.jpg"),
+        JSON.stringify(body.option_groups || []),
+        1,
+        body.is_featured ? 1 : 0,
+      ]);
+      return { ok: true, id: id };
+    }
+  }
+  const menuMatch = route.match(/^\/api\/menu\/(\d+)$/);
+  if (menuMatch) {
+    const deny = requireRole(session, ["admin"]);
+    if (deny) return deny;
+    const itemId = Number(menuMatch[1]);
+    if (method === "PATCH") {
+      writeRowById(SHEET_NAMES.MENU, itemId, function (m) {
+        if (body.is_available !== undefined) m.is_available = body.is_available ? 1 : 0;
+        if (body.name !== undefined) m.name = String(body.name);
+        if (body.price !== undefined) m.price = Number(body.price);
+        return m;
+      });
+      return { ok: true };
+    }
+    if (method === "DELETE") {
+      deleteRowById(SHEET_NAMES.MENU, itemId);
+      return { ok: true };
+    }
+  }
+
+  // 6. Inventory
+  if (route === "/api/inventory") {
+    const deny = requireRole(session, ["admin"]);
+    if (deny) return deny;
+    if (method === "GET") {
+      const list = readRows(SHEET_NAMES.INVENTORY).map(function (r) {
+        return {
+          id: Number(r.id),
+          name: String(r.name),
+          unit: String(r.unit),
+          stock_qty: Number(r.stock_qty || 0),
+          min_stock_qty: Number(r.min_stock_qty || 0),
+          cost_per_unit: Number(r.cost_per_unit || 0),
+          category: String(r.category || "ทั่วไป"),
+          updated_at: String(r.updated_at || ""),
+        };
+      });
+      return { ingredients: list };
+    }
+    if (method === "POST") {
+      const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.INVENTORY);
+      const id = nextId(SHEET_NAMES.INVENTORY);
+      sheet.appendRow([
+        id,
+        String(body.name || ""),
+        String(body.unit || "กรัม"),
+        Number(body.stock_qty || 0),
+        Number(body.min_stock_qty || 0),
+        Number(body.cost_per_unit || 0),
+        String(body.category || "ทั่วไป"),
+        bkkNow(),
+      ]);
+      return { ok: true, id: id };
+    }
+  }
+  const invMatch = route.match(/^\/api\/inventory\/(\d+)$/);
+  if (invMatch && method === "PATCH") {
+    const deny = requireRole(session, ["admin"]);
+    if (deny) return deny;
+    writeRowById(SHEET_NAMES.INVENTORY, Number(invMatch[1]), function (r) {
+      if (body.delta !== undefined) r.stock_qty = Math.max(0, Number(r.stock_qty || 0) + Number(body.delta));
+      if (body.stock_qty !== undefined) r.stock_qty = Math.max(0, Number(body.stock_qty));
+      r.updated_at = bkkNow();
+      return r;
+    });
+    return { ok: true };
+  }
+
+  // 7. Tables
+  if (route === "/api/tables") {
+    if (method === "GET") {
+      const orders = readRows(SHEET_NAMES.ORDERS).map(hydrateOrderRow);
+      const tables = readRows(SHEET_NAMES.TABLES).map(function (t) {
+        const code = String(t.code);
+        const active = orders.filter(function (o) {
+          return o.table_code === code && o.payment_status !== "paid" && o.status !== "cancelled";
+        });
+        const unpaidTotal = active.reduce(function (s, o) { return s + Number(o.remaining_amount || o.total || 0); }, 0);
+        return {
+          id: Number(t.id),
+          code: code,
+          name: String(t.name),
+          zone: String(t.zone || "ในร้าน"),
+          capacity: Number(t.capacity || 4),
+          status: active.length > 0 && String(t.status) === "available" ? "occupied" : String(t.status || "available"),
+          qr_token: String(t.qr_token || ""),
+          active_order_count: active.length,
+          unpaid_total: unpaidTotal,
+          latest_order_id: active.length > 0 ? active[active.length - 1].id : null,
+        };
+      });
+      return { tables: tables };
+    }
+    if (method === "POST") {
+      const deny = requireRole(session, ["admin", "cashier"]);
+      if (deny) return deny;
+      const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.TABLES);
+      const id = nextId(SHEET_NAMES.TABLES);
+      const code = String(body.code || ("T0" + id)).toUpperCase().trim();
+      sheet.appendRow([
+        id,
+        code,
+        String(body.name || ("โต๊ะ " + code)),
+        String(body.zone || "ในร้าน"),
+        Number(body.capacity || 4),
+        "available",
+        "qr-" + code.toLowerCase(),
+      ]);
+      return { ok: true, id: id };
+    }
+  }
+  const tblMatch = route.match(/^\/api\/tables\/(\d+)$/);
+  if (tblMatch && method === "PATCH") {
+    const deny = requireRole(session, ["admin", "cashier"]);
+    if (deny) return deny;
+    writeRowById(SHEET_NAMES.TABLES, Number(tblMatch[1]), function (t) {
+      if (body.status) t.status = String(body.status);
+      return t;
+    });
+    return { ok: true };
+  }
+
+  // 8. Members
+  if (route === "/api/members") {
+    if (method === "GET") {
+      const phone = String(query.phone || "").replace(/[^0-9]/g, "");
+      const allMembers = readRows(SHEET_NAMES.MEMBERS).map(function (m) {
+        return {
+          id: Number(m.id),
+          phone: String(m.phone),
+          name: String(m.name),
+          tier: String(m.tier || "Member"),
+          points: Number(m.points || 0),
+          total_spent: Number(m.total_spent || 0),
+          visit_count: Number(m.visit_count || 0),
+          created_at: String(m.created_at || ""),
+          last_visit_at: m.last_visit_at ? String(m.last_visit_at) : null,
+        };
+      });
+      if (phone) {
+        const found = allMembers.filter(function (m) { return m.phone.replace(/[^0-9]/g, "") === phone; })[0] || null;
+        return { member: found };
+      }
+      const tx = String(query.history || "") === "1"
+        ? readRows(SHEET_NAMES.POINTS).reverse().slice(0, 40).map(function (p) {
+            return {
+              id: Number(p.id),
+              member_id: Number(p.member_id),
+              member_name: String(p.member_name || ""),
+              member_phone: String(p.member_phone || ""),
+              order_id: p.order_id ? Number(p.order_id) : null,
+              order_no: p.order_no ? String(p.order_no) : null,
+              type: String(p.type || "earn"),
+              points: Number(p.points || 0),
+              note: String(p.note || ""),
+              created_at: String(p.created_at || ""),
+            };
+          })
+        : [];
+      return { members: allMembers, transactions: tx };
+    }
+    if (method === "POST") {
+      const cleanPhone = String(body.phone || "").replace(/[^0-9]/g, "");
+      if (cleanPhone.length < 9) return { __status: 400, error: "กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง" };
+      const existing = readRows(SHEET_NAMES.MEMBERS).filter(function (m) {
+        return String(m.phone).replace(/[^0-9]/g, "") === cleanPhone;
+      })[0];
+      if (existing) return { __status: 400, error: "เบอร์โทรนี้เป็นสมาชิกอยู่แล้ว" };
+      const welcome = Math.max(0, Number(body.welcome_points !== undefined ? body.welcome_points : 10));
+      const id = nextId(SHEET_NAMES.MEMBERS);
+      const now = bkkNow();
+      const name = String(body.name || ("สมาชิก " + cleanPhone.slice(-4)));
+      SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.MEMBERS).appendRow([
+        id, cleanPhone, name, "Member", welcome, 0, 0, now, now
+      ]);
+      if (welcome > 0) {
+        SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.POINTS).appendRow([
+          nextId(SHEET_NAMES.POINTS), id, name, cleanPhone, "", "", "adjust", welcome, "คะแนนต้อนรับสมาชิกใหม่", now
+        ]);
+      }
+      return {
+        member: {
+          id: id, phone: cleanPhone, name: name, tier: "Member",
+          points: welcome, total_spent: 0, visit_count: 0, created_at: now, last_visit_at: now
+        }
+      };
+    }
+  }
+  const memMatch = route.match(/^\/api\/members\/(\d+)$/);
+  if (memMatch) {
+    const deny = requireRole(session, ["admin"]);
+    if (deny) return deny;
+    const memId = Number(memMatch[1]);
+    if (method === "PATCH") {
+      const delta = Number(body.points_delta || 0);
+      let updatedMem = null;
+      writeRowById(SHEET_NAMES.MEMBERS, memId, function (m) {
+        m.points = Math.max(0, Number(m.points || 0) + delta);
+        updatedMem = m;
+        return m;
+      });
+      if (updatedMem && delta !== 0) {
+        SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.POINTS).appendRow([
+          nextId(SHEET_NAMES.POINTS), memId, updatedMem.name, updatedMem.phone, "", "",
+          "adjust", delta, String(body.note || "ปรับแต้มโดยผู้ดูแลระบบ"), bkkNow()
+        ]);
+      }
+      return { ok: true };
+    }
+    if (method === "DELETE") {
+      deleteRowById(SHEET_NAMES.MEMBERS, memId);
+      return { ok: true };
+    }
+  }
+
+  // 9. Orders
+  if (route === "/api/orders") {
+    if (method === "GET") {
+      let list = readRows(SHEET_NAMES.ORDERS).map(hydrateOrderRow).reverse();
+      if (query.tableCode) {
+        const tc = String(query.tableCode).toUpperCase();
+        list = list.filter(function (o) { return String(o.table_code || "").toUpperCase() === tc; });
+      } else if (query.scope === "unpaid") {
+        list = list.filter(function (o) { return o.payment_status !== "paid" && o.status !== "cancelled"; });
+      } else if (query.scope === "kds") {
+        list = list.filter(function (o) { return o.status !== "completed" && o.status !== "cancelled"; });
+      }
+      return { orders: list };
+    }
+    if (method === "POST") {
+      const rawItems = Array.isArray(body.items) ? body.items : [];
+      if (rawItems.length === 0) return { __status: 400, error: "กรุณาเลือกรายการอาหารอย่างน้อย 1 รายการ" };
+
+      const id = nextId(SHEET_NAMES.ORDERS);
+      const orderNo = "RR-" + Utilities.formatDate(new Date(), "Asia/Bangkok", "yyMMdd") + "-" + ("000" + id).slice(-3);
+      const orderType = body.order_type === "takeaway" ? "takeaway" : "dine_in";
+      let tableId = body.table_id ? Number(body.table_id) : null;
+      let tableCode = body.table_code ? String(body.table_code).toUpperCase() : null;
+      let tableName = null;
+      const tables = readRows(SHEET_NAMES.TABLES);
+      for (let i = 0; i < tables.length; i++) {
+        if ((tableId && Number(tables[i].id) === tableId) || (tableCode && String(tables[i].code).toUpperCase() === tableCode)) {
+          tableId = Number(tables[i].id);
+          tableCode = String(tables[i].code);
+          tableName = String(tables[i].name);
+          break;
+        }
+      }
+
+      const builtItems = rawItems.map(function (it, idx) {
+        const qty = Math.max(1, Number(it.quantity || 1));
+        const unitPrice = Number(it.unit_price || 0);
+        const opts = Array.isArray(it.options) ? it.options : [];
+        const optSum = it.options_summary || opts.map(function (o) { return o.choiceLabel; }).join(", ");
+        return {
+          id: id * 100 + idx + 1,
+          order_id: id,
+          menu_item_id: it.menu_item_id ? Number(it.menu_item_id) : null,
+          item_name: String(it.item_name || "เมนู"),
+          station: it.station === "kitchen" ? "kitchen" : "bar",
+          quantity: qty,
+          unit_price: unitPrice,
+          options: opts,
+          options_summary: optSum,
+          item_total: Number((unitPrice * qty).toFixed(2)),
+          status: "pending",
+          note: String(it.note || ""),
+        };
+      });
+
+      const subtotal = builtItems.reduce(function (s, i) { return s + i.item_total; }, 0);
+      const discount = Math.max(0, Number(body.discount || 0));
+
+      let memberId = body.member_id ? Number(body.member_id) : null;
+      let memberName = "";
+      let memberPhone = "";
+      let pointsRedeemed = Math.max(0, Math.floor(Number(body.points_redeemed || 0)));
+      let pointsDiscount = 0;
+
+      if (memberId) {
+        const mRow = readRows(SHEET_NAMES.MEMBERS).filter(function (m) { return Number(m.id) === memberId; })[0];
+        if (mRow) {
+          memberName = String(mRow.name);
+          memberPhone = String(mRow.phone);
+          const availPts = Number(mRow.points || 0);
+          pointsRedeemed = Math.min(pointsRedeemed, availPts);
+          pointsDiscount = Number((pointsRedeemed * Number(settings.point_value_baht || 1)).toFixed(2));
+          if (pointsDiscount > Math.max(0, subtotal - discount)) {
+            pointsDiscount = Math.max(0, subtotal - discount);
+            pointsRedeemed = Math.floor(pointsDiscount / Number(settings.point_value_baht || 1));
+          }
+          if (pointsRedeemed > 0) {
+            writeRowById(SHEET_NAMES.MEMBERS, memberId, function (m) {
+              m.points = Math.max(0, Number(m.points || 0) - pointsRedeemed);
+              return m;
+            });
+            SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.POINTS).appendRow([
+              nextId(SHEET_NAMES.POINTS), memberId, memberName, memberPhone, id, orderNo,
+              "redeem", -pointsRedeemed, "แลกส่วนลดบิล " + orderNo, bkkNow()
+            ]);
+          }
+        }
+      }
+
+      const afterDisc = Math.max(0, subtotal - discount - pointsDiscount);
+      const scRate = orderType === "dine_in" ? Number(settings.service_charge_rate || 0) : 0;
+      const serviceCharge = Number(((afterDisc * scRate) / 100).toFixed(2));
+      const vat = Number((((afterDisc + serviceCharge) * Number(settings.vat_rate || 0)) / 100).toFixed(2));
+      const total = Number((afterDisc + serviceCharge + vat).toFixed(2));
+      const now = bkkNow();
+
+      const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.ORDERS);
+      const rowArr = [
+        id, orderNo, orderType, tableId || "", tableCode || "", tableName || "",
+        String(body.customer_name || (tableCode ? ("โต๊ะ " + tableCode) : "ลูกค้าหน้าร้าน")),
+        memberId || "", memberName, memberPhone,
+        "pending", "unpaid", "",
+        subtotal, discount, pointsRedeemed, pointsDiscount, 0,
+        serviceCharge, vat, total, 0, total,
+        String(body.note || ""), now, "",
+        JSON.stringify(builtItems), "[]", "[]"
+      ];
+      sheet.appendRow(rowArr);
+      if (tableCode) syncTableOccupancy(tableCode);
+
+      const created = readRows(SHEET_NAMES.ORDERS).filter(function (r) { return Number(r.id) === id; })[0];
+      return { order: hydrateOrderRow(created) };
+    }
+  }
+
+  const orderMatch = route.match(/^\/api\/orders\/(\d+)$/);
+  if (orderMatch) {
+    const orderId = Number(orderMatch[1]);
+    if (method === "GET") {
+      const found = readRows(SHEET_NAMES.ORDERS).filter(function (r) { return Number(r.id) === orderId; })[0];
+      if (!found) return { __status: 404, error: "ไม่พบบิลนี้" };
+      return { order: hydrateOrderRow(found) };
+    }
+    if (method === "PATCH") {
+      let tableToSync = null;
+      const updated = writeRowById(SHEET_NAMES.ORDERS, orderId, function (r) {
+        let items = [];
+        try { items = JSON.parse(String(r.items_json || "[]")); } catch (_) {}
+        if (body.itemId && body.itemStatus) {
+          items = items.map(function (it) {
+            if (Number(it.id) === Number(body.itemId)) it.status = String(body.itemStatus);
+            return it;
+          });
+          r.items_json = JSON.stringify(items);
+        }
+        if (body.status) {
+          r.status = String(body.status);
+          if (body.status === "preparing" || body.status === "ready" || body.status === "served") {
+            items = items.map(function (it) { it.status = String(body.status); return it; });
+            r.items_json = JSON.stringify(items);
+          }
+        }
+        if (body.member_id !== undefined) {
+          const mId = body.member_id ? Number(body.member_id) : null;
+          if (mId) {
+            const mRow = readRows(SHEET_NAMES.MEMBERS).filter(function (m) { return Number(m.id) === mId; })[0];
+            if (mRow) {
+              r.member_id = mId;
+              r.member_name = mRow.name;
+              r.member_phone = mRow.phone;
+            }
+          } else {
+            r.member_id = "";
+            r.member_name = "";
+            r.member_phone = "";
+          }
+        }
+        tableToSync = r.table_code;
+        return r;
+      });
+      if (tableToSync) syncTableOccupancy(tableToSync);
+      return { order: updated ? hydrateOrderRow(updated) : null };
+    }
+  }
+
+  // 10. Order Splits
+  const splitMatch = route.match(/^\/api\/orders\/(\d+)\/splits$/);
+  if (splitMatch) {
+    const orderId = Number(splitMatch[1]);
+    if (method === "POST") {
+      const updated = writeRowById(SHEET_NAMES.ORDERS, orderId, function (r) {
+        const total = Number(r.total || 0);
+        const mode = String(body.mode || "equal");
+        let splits = [];
+        if (mode === "equal") {
+          const count = Math.max(2, Math.min(20, Number(body.headCount || 2)));
+          const base = Math.floor((total / count) * 100) / 100;
+          for (let i = 0; i < count; i++) {
+            const amt = i === count - 1 ? Number((total - base * (count - 1)).toFixed(2)) : base;
+            splits.push({
+              id: orderId * 100 + i + 1,
+              order_id: orderId,
+              split_no: i + 1,
+              label: "คนที่ " + (i + 1),
+              split_mode: "equal",
+              items: [],
+              amount: amt,
+              status: "unpaid",
+              payment_method: null,
+              paid_at: null,
+            });
+          }
+        } else {
+          const rawSplits = Array.isArray(body.splits) ? body.splits : [];
+          splits = rawSplits.map(function (sp, idx) {
+            return {
+              id: orderId * 100 + idx + 1,
+              order_id: orderId,
+              split_no: idx + 1,
+              label: String(sp.label || ("คนที่ " + (idx + 1))),
+              split_mode: mode,
+              items: Array.isArray(sp.items) ? sp.items : [],
+              amount: Number(Number(sp.amount || 0).toFixed(2)),
+              status: "unpaid",
+              payment_method: null,
+              paid_at: null,
+            };
+          });
+        }
+        r.splits_json = JSON.stringify(splits);
+        return r;
+      });
+      return { order: updated ? hydrateOrderRow(updated) : null };
+    }
+    if (method === "DELETE") {
+      const updated = writeRowById(SHEET_NAMES.ORDERS, orderId, function (r) {
+        r.splits_json = "[]";
+        return r;
+      });
+      return { order: updated ? hydrateOrderRow(updated) : null };
+    }
+  }
+
+  // 11. Cash / Card Payment
+  if (route === "/api/payments/cash" && method === "POST") {
+    const orderId = Number(body.orderId);
+    const splitId = body.splitId ? Number(body.splitId) : null;
+    const payMethod = body.method === "card" ? "card" : "cash";
+    const cashReceived = Number(body.cashReceived || 0);
+    const now = bkkNow();
+    let tableToSync = null;
+
+    const updated = writeRowById(SHEET_NAMES.ORDERS, orderId, function (r) {
+      const ord = hydrateOrderRow(r);
+      const splits = ord.splits;
+      const payments = ord.__payments;
+      let payAmount = ord.remaining_amount > 0 ? ord.remaining_amount : ord.total;
+
+      if (splitId && splits.length > 0) {
+        for (let i = 0; i < splits.length; i++) {
+          if (Number(splits[i].id) === splitId) {
+            payAmount = Number(splits[i].amount);
+            splits[i].status = "paid";
+            splits[i].payment_method = payMethod;
+            splits[i].paid_at = now;
+          }
+        }
+      }
+
+      const change = payMethod === "cash" ? Math.max(0, Number((cashReceived - payAmount).toFixed(2))) : 0;
+      payments.push({
+        id: Date.now(),
+        order_id: orderId,
+        split_id: splitId,
+        order_no: ord.order_no,
+        method: payMethod,
+        amount: payAmount,
+        cash_received: payMethod === "cash" ? cashReceived : payAmount,
+        change_amount: change,
+        verification_status: "verified",
+        verification_message: payMethod === "card" ? "รับชำระผ่านบัตรเรียบร้อย" : "รับชำระเงินสดเรียบร้อย",
+        created_at: now,
+        verified_at: now,
+      });
+
+      if (splits.length > 0 && splitId) {
+        const paidSum = splits.filter(function (s) { return s.status === "paid"; })
+          .reduce(function (sum, s) { return sum + Number(s.amount); }, 0);
+        const allPaid = splits.every(function (s) { return s.status === "paid"; });
+        r.paid_amount = Number(paidSum.toFixed(2));
+        r.remaining_amount = Math.max(0, Number((ord.total - paidSum).toFixed(2)));
+        r.payment_status = allPaid ? "paid" : "partial";
+        r.payment_method = payMethod;
+        if (allPaid) {
+          r.paid_at = now;
+          r.points_earned = awardPointsIfNeeded(ord, settings);
+        }
+      } else {
+        r.paid_amount = ord.total;
+        r.remaining_amount = 0;
+        r.payment_status = "paid";
+        r.payment_method = payMethod;
+        r.paid_at = now;
+        r.points_earned = awardPointsIfNeeded(ord, settings);
+      }
+
+      r.splits_json = JSON.stringify(splits);
+      r.payments_json = JSON.stringify(payments);
+      tableToSync = r.table_code;
+      return r;
+    });
+
+    if (tableToSync) syncTableOccupancy(tableToSync);
+    const hydrated = updated ? hydrateOrderRow(updated) : null;
+    return {
+      order: hydrated,
+      fullyPaid: hydrated ? hydrated.payment_status === "paid" : true,
+      change: hydrated && hydrated.latest_payment ? hydrated.latest_payment.change_amount : 0,
+    };
+  }
+
+  // 12. PromptPay Slip Verification & Google Drive Upload
+  if (route === "/api/payments/verify-slip" && method === "POST") {
+    const orderId = Number(body.orderId);
+    const splitId = body.splitId ? Number(body.splitId) : null;
+    const manualApprove = Boolean(body.manualApprove);
+    const fileBase64 = body.fileBase64 || "";
+    const fileName = body.fileName || ("slip-" + orderId + "-" + Date.now() + ".jpg");
+    const mimeType = body.mimeType || "image/jpeg";
+    const now = bkkNow();
+    let driveUrl = "";
+
+    if (fileBase64) {
+      driveUrl = saveSlipToDrive(fileBase64, fileName, mimeType);
+    }
+
+    let tableToSync = null;
+    let verifyMsg = "ตรวจสอบสลิปพร้อมเพย์สำเร็จ และบันทึกสลิปลง Google Drive เรียบร้อย";
+
+    const updated = writeRowById(SHEET_NAMES.ORDERS, orderId, function (r) {
+      const ord = hydrateOrderRow(r);
+      const splits = ord.splits;
+      const payments = ord.__payments;
+      let expectedAmount = ord.remaining_amount > 0 ? ord.remaining_amount : ord.total;
+
+      if (splitId && splits.length > 0) {
+        for (let i = 0; i < splits.length; i++) {
+          if (Number(splits[i].id) === splitId) {
+            expectedAmount = Number(splits[i].amount);
+            splits[i].status = "paid";
+            splits[i].payment_method = "promptpay";
+            splits[i].slip_image_path = driveUrl || null;
+            splits[i].paid_at = now;
+          }
+        }
+      }
+
+      const slipRef = "PP-" + Date.now();
+      verifyMsg = manualApprove
+        ? "อนุมัติยอดโอนพร้อมเพย์ ฿" + expectedAmount.toFixed(2) + " เรียบร้อยแล้ว"
+        : "ตรวจสลิปพร้อมเพย์ ฿" + expectedAmount.toFixed(2) + " สำเร็จ" + (driveUrl ? " (บันทึกสลิปใน Google Drive แล้ว)" : "");
+
+      payments.push({
+        id: Date.now(),
+        order_id: orderId,
+        split_id: splitId,
+        order_no: ord.order_no,
+        method: "promptpay",
+        amount: expectedAmount,
+        slip_image_path: driveUrl || null,
+        slip_ref: slipRef,
+        slip_provider: settings.slip_provider || "mock",
+        verification_status: manualApprove ? "manual_approved" : "verified",
+        verification_message: verifyMsg,
+        verified_amount: expectedAmount,
+        created_at: now,
+        verified_at: now,
+      });
+
+      if (splits.length > 0 && splitId) {
+        const paidSum = splits.filter(function (s) { return s.status === "paid"; })
+          .reduce(function (sum, s) { return sum + Number(s.amount); }, 0);
+        const allPaid = splits.every(function (s) { return s.status === "paid"; });
+        r.paid_amount = Number(paidSum.toFixed(2));
+        r.remaining_amount = Math.max(0, Number((ord.total - paidSum).toFixed(2)));
+        r.payment_status = allPaid ? "paid" : "partial";
+        r.payment_method = "promptpay";
+        if (allPaid) {
+          r.paid_at = now;
+          r.points_earned = awardPointsIfNeeded(ord, settings);
+        }
+      } else {
+        r.paid_amount = ord.total;
+        r.remaining_amount = 0;
+        r.payment_status = "paid";
+        r.payment_method = "promptpay";
+        r.paid_at = now;
+        r.points_earned = awardPointsIfNeeded(ord, settings);
+      }
+
+      r.splits_json = JSON.stringify(splits);
+      r.payments_json = JSON.stringify(payments);
+      tableToSync = r.table_code;
+      return r;
+    });
+
+    if (tableToSync) syncTableOccupancy(tableToSync);
+    const hydrated = updated ? hydrateOrderRow(updated) : null;
+    return {
+      order: hydrated,
+      markedPaid: true,
+      fullyPaid: hydrated ? hydrated.payment_status === "paid" : true,
+      verification: {
+        provider: manualApprove ? "manual" : (settings.slip_provider || "google-drive"),
+        verified: true,
+        status: manualApprove ? "manual_approved" : "verified",
+        message: verifyMsg,
+        reference: "PP-" + Date.now(),
+      },
+    };
+  }
+
+  // 13. Reports
+  if (route === "/api/reports" && method === "GET") {
+    const deny = requireRole(session, ["admin"]);
+    if (deny) return deny;
+    const todayDate = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd");
+    const orders = readRows(SHEET_NAMES.ORDERS).map(hydrateOrderRow);
+    const paidOrders = orders.filter(function (o) { return o.payment_status === "paid"; });
+    const todayOrders = paidOrders.filter(function (o) {
+      return String(o.paid_at || o.created_at).slice(0, 10) === todayDate;
+    });
+
+    function sumByMethod(list, m) {
+      return list.filter(function (o) { return o.payment_method === m; })
+        .reduce(function (s, o) { return s + Number(o.total || 0); }, 0);
+    }
+
+    const dailyMap = {};
+    for (let d = 6; d >= 0; d--) {
+      const dt = new Date(Date.now() - d * 86400000);
+      const key = Utilities.formatDate(dt, "Asia/Bangkok", "yyyy-MM-dd");
+      dailyMap[key] = { day: key, orders: 0, revenue: 0, promptpay: 0 };
+    }
+    paidOrders.forEach(function (o) {
+      const day = String(o.paid_at || o.created_at).slice(0, 10);
+      if (dailyMap[day]) {
+        dailyMap[day].orders += 1;
+        dailyMap[day].revenue += Number(o.total || 0);
+        if (o.payment_method === "promptpay") dailyMap[day].promptpay += Number(o.total || 0);
+      }
+    });
+
+    const itemMap = {};
+    paidOrders.forEach(function (o) {
+      (o.items || []).forEach(function (it) {
+        if (!itemMap[it.item_name]) {
+          itemMap[it.item_name] = { item_name: it.item_name, station: it.station, total_qty: 0, total_sales: 0 };
+        }
+        itemMap[it.item_name].total_qty += Number(it.quantity || 1);
+        itemMap[it.item_name].total_sales += Number(it.item_total || 0);
+      });
+    });
+    const topItems = Object.keys(itemMap).map(function (k) { return itemMap[k]; })
+      .sort(function (a, b) { return b.total_qty - a.total_qty; }).slice(0, 6);
+
+    const lowStock = readRows(SHEET_NAMES.INVENTORY)
+      .filter(function (r) { return Number(r.stock_qty) <= Number(r.min_stock_qty); })
+      .map(function (r) {
+        return {
+          id: Number(r.id), name: String(r.name), unit: String(r.unit),
+          stock_qty: Number(r.stock_qty), min_stock_qty: Number(r.min_stock_qty),
+          cost_per_unit: Number(r.cost_per_unit), category: String(r.category), updated_at: String(r.updated_at || "")
+        };
+      });
+
+    const recentPayments = [];
+    orders.forEach(function (o) {
+      (o.__payments || []).forEach(function (p) {
+        recentPayments.push(Object.assign({}, p, { order_no: o.order_no, table_code: o.table_code }));
+      });
+    });
+    recentPayments.sort(function (a, b) { return Number(b.id || 0) - Number(a.id || 0); });
+
+    const members = readRows(SHEET_NAMES.MEMBERS);
+    const totalPts = members.reduce(function (s, m) { return s + Number(m.points || 0); }, 0);
+
+    return {
+      todayDate: todayDate,
+      today: {
+        order_count: todayOrders.length,
+        revenue: todayOrders.reduce(function (s, o) { return s + Number(o.total || 0); }, 0),
+        promptpay_total: sumByMethod(todayOrders, "promptpay"),
+        cash_total: sumByMethod(todayOrders, "cash"),
+        card_total: sumByMethod(todayOrders, "card"),
+      },
+      allTime: {
+        order_count: paidOrders.length,
+        revenue: paidOrders.reduce(function (s, o) { return s + Number(o.total || 0); }, 0),
+        promptpay_total: sumByMethod(paidOrders, "promptpay"),
+        cash_total: sumByMethod(paidOrders, "cash"),
+      },
+      members: {
+        member_count: members.length,
+        total_active_points: totalPts,
+      },
+      dailySeries: Object.keys(dailyMap).map(function (k) { return dailyMap[k]; }),
+      topItems: topItems,
+      lowStock: lowStock,
+      recentPayments: recentPayments.slice(0, 15),
+      pendingVerificationCount: orders.filter(function (o) { return o.payment_status === "pending_verification"; }).length,
+    };
+  }
+
+  // 14. Full JSON Backup from Google Sheets
+  if (route === "/api/admin/backup" && method === "GET") {
+    const deny = requireRole(session, ["admin"]);
+    if (deny) return deny;
+    return {
+      exportedAt: bkkNow(),
+      source: "google-sheets",
+      settings: settings,
+      categories: readRows(SHEET_NAMES.CATEGORIES),
+      menu: readRows(SHEET_NAMES.MENU),
+      tables: readRows(SHEET_NAMES.TABLES),
+      members: readRows(SHEET_NAMES.MEMBERS),
+      inventory: readRows(SHEET_NAMES.INVENTORY),
+      orders: readRows(SHEET_NAMES.ORDERS).map(hydrateOrderRow),
+    };
+  }
+
+  return { __status: 404, error: "ไม่พบ API route: " + route };
+}

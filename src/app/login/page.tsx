@@ -25,6 +25,8 @@ function LoginInner() {
   const nextPath = searchParams.get("next") || "";
 
   const [shopName, setShopName] = useState("โรงเรือน");
+  const [shopSubtitle, setShopSubtitle] = useState("ระบบยืนยันตัวตนพนักงานด้วยรหัส PIN");
+  const [logoUrl, setLogoUrl] = useState("");
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
   const [selectedStaffId, setSelectedStaffId] = useState<number | null>(null);
   const [pin, setPin] = useState("");
@@ -36,6 +38,8 @@ function LoginInner() {
       .then((r) => r.json())
       .then((data) => {
         if (data.shopName) setShopName(data.shopName);
+        if (data.shopSubtitle) setShopSubtitle(data.shopSubtitle);
+        if (data.logoUrl) setLogoUrl(data.logoUrl);
         if (Array.isArray(data.staff)) {
           setStaffList(data.staff);
         }
@@ -150,24 +154,32 @@ function LoginInner() {
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <div
               style={{
-                width: 42,
-                height: 42,
+                width: 44,
+                height: 44,
                 borderRadius: 11,
-                background: "rgba(255,255,255,0.12)",
+                background: logoUrl ? "#ffffff" : "rgba(255,255,255,0.12)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
+                overflow: "hidden",
+                flexShrink: 0,
               }}
             >
-              <Coffee size={22} />
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt={shopName}
+                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                />
+              ) : (
+                <Coffee size={22} />
+              )}
             </div>
             <div>
               <h1 style={{ fontSize: 19, fontWeight: 700, lineHeight: 1.2 }}>
                 {shopName} POS
               </h1>
-              <div style={{ fontSize: 12, opacity: 0.8 }}>
-                ระบบยืนยันตัวตนพนักงานด้วยรหัส PIN
-              </div>
+              <div style={{ fontSize: 12, opacity: 0.82 }}>{shopSubtitle}</div>
             </div>
           </div>
           <Lock size={20} style={{ opacity: 0.75 }} />

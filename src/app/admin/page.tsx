@@ -6,9 +6,12 @@ import {
   Award,
   BarChart3,
   Check,
+  Cloud,
+  Copy,
   Database,
   Download,
   FileSpreadsheet,
+  ImagePlus,
   KeyRound,
   Package,
   Plus,
@@ -24,11 +27,18 @@ import {
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import {
+  compressLogoFileToDataUrl,
+  getConfiguredGasUrl,
+  resolveAssetUrl,
+  setConfiguredGasUrl,
+} from "@/lib/cloud-config";
+import {
   canvasToEscPosRaster,
   printViaWebSerial,
   printViaWebUsb,
   renderReceiptCanvas,
 } from "@/lib/escpos-client";
+import { GAS_CODE_SOURCE } from "@/lib/gas-script-source";
 import type {
   Category,
   Ingredient,
@@ -148,12 +158,36 @@ export default function AdminPage() {
   const [iCost, setICost] = useState("0.5");
   const [iCat, setICat] = useState("บาร์กาแฟ");
 
+  // Shop logo & Google Apps Script Cloud connection state
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [gasUrlDraft, setGasUrlDraft] = useState("");
+  const [testingGas, setTestingGas] = useState(false);
+  const [gasStatus, setGasStatus] = useState<{
+    ok: boolean;
+    message: string;
+    sheetUrl?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setGasUrlDraft(getConfiguredGasUrl());
+  }, []);
+
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 3200);
   };
 
   const loadAll = useCallback(async () => {
+    try {
+      const authRes = await fetch("/api/auth/login");
+      const authData = await authRes.json();
+      if (!authData?.session || authData.session.role !== "admin") {
+        return;
+      }
+    } catch {
+      return;
+    }
+
     const [rRes, memRes, stRes, mRes, iRes, sRes] = await Promise.all([
       fetch("/api/reports"),
       fetch("/api/members?history=1"),
@@ -182,6 +216,91 @@ export default function AdminPage() {
     if (iData.ingredients) setIngredients(iData.ingredients);
     if (sData.settings) setSettings(sData.settings);
   }, []);
+
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !settings) return;
+    setUploadingLogo(true);
+    try {
+      const dataUrl = await compressLogoFileToDataUrl(file);
+      setSettings({ ...settings, logo_url: dataUrl });
+      showToast("โหลดรูปโลโก้เรียบร้อย กดปุ่ม 'บันทึกการตั้งค่าร้านทั้งหมด' เพื่อใช้งาน");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "อัปโหลดโลโก้ไม่สำเร็จ");
+    } finally {
+      setUploadingLogo(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleSaveGasConnection = async () => {
+    const clean = gasUrlDraft.trim();
+    if (!clean) {
+      setConfiguredGasUrl("");
+      setGasStatus({
+        ok: true,
+        message: "สลับกลับเป็นโหมดฐานข้อมูลในเครื่องเรียบร้อย",
+      });
+      await loadAll();
+      return;
+    }
+    if (!clean.startsWith("https://script.google.com/macros/s/")) {
+      setGasStatus({
+        ok: false,
+        message:
+          "ลิงก์ต้องขึ้นต้นด้วย https://script.google.com/macros/s/... และลงท้ายด้วย /exec",
+      });
+      return;
+    }
+    setTestingGas(true);
+    setGasStatus(null);
+    try {
+      const rawFetch = window.__rrOriginalFetch || window.fetch.bind(window);
+      const pingRes = await rawFetch(`${clean}?action=ping`, { method: "GET" });
+      const pingJson = await pingRes.json();
+      if (!pingRes.ok || !pingJson.ok) {
+        throw new Error(pingJson.error || "เชื่อมต่อ Google Apps Script ไม่สำเร็จ");
+      }
+      setConfiguredGasUrl(clean);
+      setGasStatus({
+        ok: true,
+        message: `เชื่อมต่อ Google Sheets สำเร็จ! (ร้าน: ${pingJson.shopName || "โรงเรือน"} — กรุณาล็อกอิน PIN ใหม่หากระบบถามสิทธิ์)`,
+        sheetUrl: pingJson.spreadsheetUrl || "",
+      });
+      showToast("เชื่อมต่อฐานข้อมูล Google Sheets สำเร็จ!");
+      await loadAll();
+    } catch (err) {
+      setGasStatus({
+        ok: false,
+        message:
+          err instanceof Error
+            ? `เชื่อมต่อไม่สำเร็จ: ${err.message} (ตรวจสอบว่าตั้งค่า Who has access เป็น Anyone แล้ว)`
+            : "เชื่อมต่อ Google Apps Script ไม่สำเร็จ",
+      });
+    } finally {
+      setTestingGas(false);
+    }
+  };
+
+  const handleCopyGasScript = async () => {
+    try {
+      await navigator.clipboard.writeText(GAS_CODE_SOURCE);
+      showToast("คัดลอกโค้ด Google Apps Script (Code.gs) ลงคลิปบอร์ดแล้ว!");
+    } catch {
+      handleDownloadGasScript();
+    }
+  };
+
+  const handleDownloadGasScript = () => {
+    const blob = new Blob([GAS_CODE_SOURCE], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "Code.gs";
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("ดาวน์โหลดไฟล์ Code.gs เรียบร้อย");
+  };
 
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -252,6 +371,50 @@ export default function AdminPage() {
     if (exportFrom) params.set("from", exportFrom);
     if (exportTo) params.set("to", exportTo);
     return `/api/admin/export?${params.toString()}`;
+  };
+
+  const handleDownloadExport = async (type: "orders" | "items" | "members") => {
+    try {
+      const res = await fetch(buildExportUrl(type));
+      if (!res.ok) {
+        showToast("ส่งออกรายงานไม่สำเร็จ");
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const dateStr = new Date().toISOString().slice(0, 10);
+      a.download = `rong-ruean-${type}-${dateStr}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast("ดาวน์โหลดไฟล์ CSV เรียบร้อยแล้ว");
+    } catch {
+      showToast("ดาวน์โหลดไฟล์ CSV ไม่สำเร็จ");
+    }
+  };
+
+  const handleDownloadBackup = async () => {
+    try {
+      const res = await fetch("/api/admin/backup");
+      if (!res.ok) {
+        showToast("สำรองฐานข้อมูลไม่สำเร็จ");
+        return;
+      }
+      const ct = res.headers.get("content-type") || "";
+      const ext = ct.includes("json") ? "json" : "sqlite";
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const dateStr = new Date().toISOString().slice(0, 10);
+      a.download = `rong-ruean-backup-${dateStr}.${ext}`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`ดาวน์โหลดไฟล์สำรองฐานข้อมูล (.${ext}) เรียบร้อยแล้ว`);
+    } catch {
+      showToast("สำรองฐานข้อมูลไม่สำเร็จ");
+    }
   };
 
   useEffect(() => {
@@ -532,6 +695,8 @@ export default function AdminPage() {
   return (
     <AppShell
       shopName={settings?.shop_name}
+      shopSubtitle={settings?.shop_subtitle}
+      logoUrl={settings?.logo_url}
       promptpayDisplay={
         settings ? `PromptPay: ${settings.promptpay_id}` : undefined
       }
@@ -559,7 +724,7 @@ export default function AdminPage() {
         <div>
           <h1>หลังบ้านจัดการร้าน • {settings?.shop_name || "โรงเรือน"}</h1>
           <p>
-            ยอดขายรายวัน ระบบสมาชิกสะสมแต้ม จัดการเมนู สต็อกวัตถุดิบ พร้อมเพย์ และเครื่องพิมพ์ความร้อน ESC/POS
+            ยอดขายรายวัน โลโก้และข้อมูลร้าน เชื่อมต่อ Google Sheets สมาชิกสะสมแต้ม พร้อมเพย์ และเครื่องพิมพ์ ESC/POS
           </p>
         </div>
 
@@ -637,7 +802,7 @@ export default function AdminPage() {
               size={14}
               style={{ verticalAlign: "middle", marginRight: 5 }}
             />
-            พร้อมเพย์ & เครื่องพิมพ์ ESC/POS
+            โลโก้ ข้อมูลร้าน & ตั้งค่าระบบ
           </button>
         </div>
       </div>
@@ -645,7 +810,7 @@ export default function AdminPage() {
       {/* ==================== TAB 1: REPORTS ==================== */}
       {tab === "reports" && report && (
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-          {/* Export Excel/CSV & SQLite Database Backup Toolbar */}
+          {/* Export Excel/CSV & Database Backup Toolbar */}
           <div
             className="card card-pad"
             style={{
@@ -676,41 +841,45 @@ export default function AdminPage() {
                   onChange={(e) => setExportTo(e.target.value)}
                 />
               </div>
-              <a
+              <button
+                type="button"
                 id="export-orders-csv-btn"
-                href={buildExportUrl("orders")}
+                onClick={() => handleDownloadExport("orders")}
                 className="btn btn-matcha"
               >
                 <FileSpreadsheet size={15} />
                 Export ยอดขายรายบิล (Excel/CSV)
-              </a>
-              <a
+              </button>
+              <button
+                type="button"
                 id="export-items-csv-btn"
-                href={buildExportUrl("items")}
+                onClick={() => handleDownloadExport("items")}
                 className="btn btn-secondary"
               >
                 <FileSpreadsheet size={15} />
                 Export ยอดขายรายเมนู (CSV)
-              </a>
-              <a
+              </button>
+              <button
+                type="button"
                 id="export-members-csv-btn"
-                href={buildExportUrl("members")}
+                onClick={() => handleDownloadExport("members")}
                 className="btn btn-secondary"
               >
                 <Download size={15} />
                 Export สมาชิก (CSV)
-              </a>
+              </button>
             </div>
 
-            <a
+            <button
+              type="button"
               id="download-db-backup-btn"
-              href="/api/admin/backup"
+              onClick={handleDownloadBackup}
               className="btn btn-espresso"
-              title="สำรองข้อมูลทั้งหมดของร้านเป็นไฟล์ SQLite ก้อนเดียว"
+              title="สำรองข้อมูลทั้งหมดของร้านเก็บไว้ในคอมพิวเตอร์"
             >
               <Database size={15} />
-              ดาวน์โหลด Backup ฐานข้อมูล (.sqlite)
-            </a>
+              ดาวน์โหลด Backup ฐานข้อมูล
+            </button>
           </div>
 
           <div className="kpi-grid">
@@ -1295,7 +1464,7 @@ export default function AdminPage() {
                   <tr key={m.id}>
                     <td>
                       <img
-                        src={m.image_url}
+                        src={resolveAssetUrl(m.image_url)}
                         alt={m.name}
                         style={{
                           width: 52,
@@ -1502,104 +1671,451 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* ==================== TAB 5: PROMPTPAY, SLIP & ESC/POS PRINTER SETTINGS ==================== */}
+      {/* ==================== TAB 5: LOGO, SHOP DETAILS, GOOGLE SHEETS, PROMPTPAY & ESC/POS ==================== */}
       {tab === "settings" && settings && (
-        <form onSubmit={handleSaveSettings} className="admin-grid-2">
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          {/* Google Sheets + Google Apps Script Cloud Connection Card */}
+          <div
+            className="card card-pad"
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              background: "#faf8f4",
+              border: "1px solid var(--border-strong)",
+            }}
+          >
             <div
-              className="card card-pad"
-              style={{ display: "flex", flexDirection: "column", gap: 14 }}
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 10,
+              }}
             >
-              <h2 style={{ fontSize: 16, fontWeight: 600 }}>
-                ข้อมูลร้านอาหาร & ภาษี
-              </h2>
-              <div className="field">
-                <label>ชื่อร้าน (แสดงบนหัวเว็บและใบเสร็จความร้อน)</label>
-                <input
-                  className="input"
-                  value={settings.shop_name}
-                  onChange={(e) =>
-                    setSettings({ ...settings, shop_name: e.target.value })
-                  }
-                />
-              </div>
-              <div className="field">
-                <label>ที่อยู่ร้าน</label>
-                <input
-                  className="input"
-                  value={settings.address}
-                  onChange={(e) =>
-                    setSettings({ ...settings, address: e.target.value })
-                  }
-                />
-              </div>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "1fr 1fr",
-                  gap: 12,
-                }}
-              >
-                <div className="field">
-                  <label>เบอร์โทรร้าน</label>
-                  <input
-                    className="input"
-                    value={settings.phone}
-                    onChange={(e) =>
-                      setSettings({ ...settings, phone: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="field">
-                  <label>เลขประจำตัวผู้เสียภาษี (Tax ID)</label>
-                  <input
-                    className="input mono"
-                    value={settings.tax_id}
-                    onChange={(e) =>
-                      setSettings({ ...settings, tax_id: e.target.value })
-                    }
-                  />
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <Cloud size={20} color="var(--matcha)" />
+                <div>
+                  <h2 style={{ fontSize: 16, fontWeight: 700 }}>
+                    เชื่อมต่อฐานข้อมูล Google Sheets + Google Apps Script (ฟรี 100% ตลอดชีพ)
+                  </h2>
+                  <div style={{ fontSize: 12.5, color: "var(--ink-secondary)" }}>
+                    เหมาะสำหรับเว็บ GitHub Pages — ข้อมูลเมนู ออเดอร์ สมาชิก และโลโก้ร้านจะบันทึกเข้า Google Sheets ส่วนตัวของคุณโดยตรง และรูปสลิปเก็บเข้า Google Drive อัตโนมัติ
+                  </div>
                 </div>
               </div>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "1fr 1fr",
-                  gap: 12,
-                }}
-              >
-                <div className="field">
-                  <label>VAT (%)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    className="input mono"
-                    value={settings.vat_rate}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        vat_rate: Number(e.target.value),
-                      })
-                    }
-                  />
-                </div>
-                <div className="field">
-                  <label>Service Charge ทานที่ร้าน (%)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    className="input mono"
-                    value={settings.service_charge_rate}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        service_charge_rate: Number(e.target.value),
-                      })
-                    }
-                  />
-                </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  id="copy-gas-code-btn"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleCopyGasScript}
+                >
+                  <Copy size={14} />
+                  คัดลอกโค้ด Code.gs
+                </button>
+                <button
+                  type="button"
+                  id="download-gas-code-btn"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleDownloadGasScript}
+                >
+                  <Download size={14} />
+                  ดาวน์โหลด Code.gs
+                </button>
               </div>
             </div>
+
+            <div
+              style={{
+                fontSize: 12.5,
+                color: "var(--ink-secondary)",
+                background: "#fff",
+                padding: "10px 14px",
+                borderRadius: 10,
+                border: "1px dashed var(--border-soft)",
+                lineHeight: 1.6,
+              }}
+            >
+              <strong>วิธีผูก Google Sheets (ทำครั้งเดียว 2 นาที):</strong> 1) เปิด{" "}
+              <a
+                href="https://sheets.new"
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: "var(--accent)", fontWeight: 600 }}
+              >
+                sheets.new
+              </a>{" "}
+              สร้างชีตใหม่ → 2) ไปที่เมนู <strong>ส่วนขยาย (Extensions) → Apps Script</strong> →
+              3) กดปุ่ม <em>“คัดลอกโค้ด Code.gs”</em> ด้านขวาบนไปวางทับทั้งหมดแล้วกดบันทึก → 4) กด{" "}
+              <strong>Deploy → New deployment → Web app</strong> (เลือก{" "}
+              <em>Execute as: Me</em> และ <em>Who has access: Anyone</em>) แล้วนำลิงก์{" "}
+              <code>https://script.google.com/macros/s/.../exec</code> มาวางด้านล่างนี้
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr auto",
+                gap: 10,
+                alignItems: "end",
+              }}
+            >
+              <div className="field">
+                <label htmlFor="gas-webapp-url-input">
+                  Google Apps Script Web App URL (ลงท้ายด้วย /exec)
+                </label>
+                <input
+                  id="gas-webapp-url-input"
+                  className="input mono"
+                  value={gasUrlDraft}
+                  onChange={(e) => setGasUrlDraft(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                />
+              </div>
+              <button
+                type="button"
+                id="save-gas-url-btn"
+                className="btn btn-matcha"
+                disabled={testingGas}
+                onClick={handleSaveGasConnection}
+              >
+                <Check size={15} />
+                {testingGas ? "กำลังทดสอบเชื่อมต่อ..." : "บันทึก & ทดสอบ Google Sheets"}
+              </button>
+            </div>
+
+            {gasStatus && (
+              <div className={`slip-result ${gasStatus.ok ? "ok" : "fail"}`}>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>{gasStatus.message}</div>
+                {gasStatus.sheetUrl && (
+                  <a
+                    href={gasStatus.sheetUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      fontSize: 12,
+                      color: "var(--accent)",
+                      textDecoration: "underline",
+                      marginTop: 4,
+                      display: "inline-block",
+                    }}
+                  >
+                    เปิดไฟล์ Google Sheets ของร้านในแท็บใหม่
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={handleSaveSettings} className="admin-grid-2">
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <div
+                className="card card-pad"
+                style={{ display: "flex", flexDirection: "column", gap: 14 }}
+              >
+                <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+                  โลโก้ร้าน & รายละเอียดหน้าร้าน
+                </h2>
+
+                {/* Shop Logo Uploader & Preview */}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 14,
+                    padding: 12,
+                    borderRadius: 12,
+                    background: "#faf6f0",
+                    border: "1px solid var(--border-soft)",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 72,
+                      height: 72,
+                      borderRadius: 14,
+                      background: "#ffffff",
+                      border: "1px solid var(--border-strong)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      overflow: "hidden",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {settings.logo_url ? (
+                      <img
+                        src={resolveAssetUrl(settings.logo_url)}
+                        alt="โลโก้ร้าน"
+                        style={{
+                          width: "100%",
+                          height: "100%",
+                          objectFit: "contain",
+                        }}
+                      />
+                    ) : (
+                      <ImagePlus size={26} color="var(--ink-muted)" />
+                    )}
+                  </div>
+
+                  <div style={{ flex: 1, display: "grid", gap: 8 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: 8,
+                        alignItems: "center",
+                      }}
+                    >
+                      <label
+                        htmlFor="shop-logo-file-input"
+                        className="btn btn-primary btn-sm"
+                        style={{ cursor: "pointer" }}
+                      >
+                        <ImagePlus size={14} />
+                        {uploadingLogo ? "กำลังย่อรูป..." : "อัปโหลดรูปโลโก้ร้าน"}
+                      </label>
+                      <input
+                        id="shop-logo-file-input"
+                        type="file"
+                        accept="image/*"
+                        onChange={handleLogoFileChange}
+                        style={{ display: "none" }}
+                      />
+                      {settings.logo_url && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setSettings({ ...settings, logo_url: "" })}
+                        >
+                          ล้างโลโก้
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      id="shop-logo-url-input"
+                      className="input"
+                      style={{ fontSize: 12.5, padding: "6px 10px" }}
+                      value={
+                        settings.logo_url?.startsWith("data:")
+                          ? ""
+                          : settings.logo_url || ""
+                      }
+                      onChange={(e) =>
+                        setSettings({ ...settings, logo_url: e.target.value })
+                      }
+                      placeholder={
+                        settings.logo_url?.startsWith("data:")
+                          ? "อัปโหลดรูปโลโก้จากเครื่องแล้ว (หรือวาง URL รูปภาพใหม่ทับได้)"
+                          : "หรือวางลิงก์รูปภาพโลโก้ (https://...)"
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: 12,
+                  }}
+                >
+                  <div className="field">
+                    <label htmlFor="shop-name-input">
+                      ชื่อร้าน (หัวเว็บ / ป้าย QR / ใบเสร็จ)
+                    </label>
+                    <input
+                      id="shop-name-input"
+                      className="input"
+                      value={settings.shop_name}
+                      onChange={(e) =>
+                        setSettings({ ...settings, shop_name: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="shop-subtitle-input">
+                      สโลแกน / คำโปรยใต้ชื่อร้าน
+                    </label>
+                    <input
+                      id="shop-subtitle-input"
+                      className="input"
+                      value={settings.shop_subtitle || ""}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          shop_subtitle: e.target.value,
+                        })
+                      }
+                      placeholder="เช่น Specialty Coffee & Thai Bistro"
+                    />
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="shop-desc-input">
+                    รายละเอียดแนะนำร้าน (แสดงต้อนรับลูกค้าเมื่อสแกน QR โต๊ะ)
+                  </label>
+                  <textarea
+                    id="shop-desc-input"
+                    className="input"
+                    rows={2}
+                    value={settings.shop_description || ""}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        shop_description: e.target.value,
+                      })
+                    }
+                    placeholder="เช่น คาเฟ่โฮมเมด บรรยากาศอบอุ่น เมล็ดกาแฟคั่วสดและอาหารปรุงจานต่อจาน"
+                  />
+                </div>
+
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: 12,
+                  }}
+                >
+                  <div className="field">
+                    <label htmlFor="shop-hours-input">เวลาเปิด–ปิดร้าน</label>
+                    <input
+                      id="shop-hours-input"
+                      className="input"
+                      value={settings.opening_hours || ""}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          opening_hours: e.target.value,
+                        })
+                      }
+                      placeholder="เปิดทุกวัน 08:30 – 21:00 น."
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="shop-social-input">
+                      LINE / เพจร้าน / รหัส Wi-Fi ลูกค้า
+                    </label>
+                    <input
+                      id="shop-social-input"
+                      className="input"
+                      value={settings.social_contact || ""}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          social_contact: e.target.value,
+                        })
+                      }
+                      placeholder="LINE: @rongruean • Wi-Fi: 12345678"
+                    />
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="shop-address-input">ที่อยู่ร้าน</label>
+                  <input
+                    id="shop-address-input"
+                    className="input"
+                    value={settings.address}
+                    onChange={(e) =>
+                      setSettings({ ...settings, address: e.target.value })
+                    }
+                  />
+                </div>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: 12,
+                  }}
+                >
+                  <div className="field">
+                    <label htmlFor="shop-phone-input">เบอร์โทรร้าน</label>
+                    <input
+                      id="shop-phone-input"
+                      className="input"
+                      value={settings.phone}
+                      onChange={(e) =>
+                        setSettings({ ...settings, phone: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="shop-tax-input">
+                      เลขประจำตัวผู้เสียภาษี (Tax ID)
+                    </label>
+                    <input
+                      id="shop-tax-input"
+                      className="input mono"
+                      value={settings.tax_id}
+                      onChange={(e) =>
+                        setSettings({ ...settings, tax_id: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="shop-receipt-footer-input">
+                    ข้อความท้ายใบเสร็จรับเงิน
+                  </label>
+                  <textarea
+                    id="shop-receipt-footer-input"
+                    className="input"
+                    rows={2}
+                    value={settings.receipt_footer || ""}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        receipt_footer: e.target.value,
+                      })
+                    }
+                    placeholder="ขอบคุณที่แวะมาอุดหนุน โรงเรือน โอกาสหน้าเชิญใหม่นะครับ"
+                  />
+                </div>
+
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: 12,
+                  }}
+                >
+                  <div className="field">
+                    <label>VAT (%)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      className="input mono"
+                      value={settings.vat_rate}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          vat_rate: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Service Charge ทานที่ร้าน (%)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      className="input mono"
+                      value={settings.service_charge_rate}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          service_charge_rate: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
 
             {/* ESC/POS Thermal Printer Configuration Card */}
             <div
@@ -2028,7 +2544,8 @@ export default function AdminPage() {
               </div>
             </div>
           </div>
-        </form>
+          </form>
+        </div>
       )}
 
       {/* ==================== TAB: STAFF & PIN MANAGEMENT ==================== */}

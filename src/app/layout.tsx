@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Prompt, JetBrains_Mono } from "next/font/google";
+import CloudRuntimeBridge from "@/components/CloudRuntimeBridge";
 import "./globals.css";
 
 const promptFont = Prompt({
@@ -29,7 +30,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="th" className={`${promptFont.variable} ${jetbrainsMono.variable}`}>
-      <body>{children}</body>
+      <body>
+        <CloudRuntimeBridge />
+        {children}
+      </body>
     </html>
   );
 }

@@ -241,18 +241,48 @@ export default function ReceiptModal({
             style={{ maxWidth: paperWidthMm === 58 ? 250 : 320 }}
           >
             <div style={{ textAlign: "center", marginBottom: 8 }}>
+              {settings?.logo_url && (
+                <div style={{ marginBottom: 6 }}>
+                  <img
+                    src={settings.logo_url}
+                    alt={settings.shop_name || "โลโก้ร้าน"}
+                    style={{
+                      width: 56,
+                      height: 56,
+                      objectFit: "contain",
+                      borderRadius: 10,
+                      margin: "0 auto",
+                    }}
+                  />
+                </div>
+              )}
               <div style={{ fontWeight: 700, fontSize: 17 }}>
                 {settings?.shop_name || "โรงเรือน"}
               </div>
+              {settings?.shop_subtitle && (
+                <div style={{ fontSize: 11, color: "#555" }}>
+                  {settings.shop_subtitle}
+                </div>
+              )}
+              {settings?.address && (
+                <div style={{ fontSize: 11, color: "#555" }}>
+                  {settings.address}
+                </div>
+              )}
               <div style={{ fontSize: 11, color: "#555" }}>
-                {settings?.shop_subtitle || ""}
+                โทร {settings?.phone || "-"}
+                {settings?.tax_id ? ` | TAX ID: ${settings.tax_id}` : ""}
               </div>
-              <div style={{ fontSize: 11, color: "#555" }}>
-                {settings?.address || ""}
-              </div>
-              <div style={{ fontSize: 11, color: "#555" }}>
-                โทร {settings?.phone || "-"} | TAX ID: {settings?.tax_id || "-"}
-              </div>
+              {settings?.opening_hours && (
+                <div style={{ fontSize: 10.5, color: "#666", marginTop: 2 }}>
+                  {settings.opening_hours}
+                </div>
+              )}
+              {settings?.social_contact && (
+                <div style={{ fontSize: 10.5, color: "#666" }}>
+                  {settings.social_contact}
+                </div>
+              )}
               <div style={{ fontWeight: 600, fontSize: 12, marginTop: 6 }}>
                 {activeSplit
                   ? `ใบเสร็จแยกบิล (${activeSplit.label})`
@@ -522,9 +552,11 @@ export default function ReceiptModal({
                 fontSize: 11,
                 color: "#555",
                 marginTop: 14,
+                whiteSpace: "pre-line",
               }}
             >
-              ขอบคุณที่แวะมา {settings?.shop_name || "โรงเรือน"}
+              {settings?.receipt_footer ||
+                `ขอบคุณที่แวะมา ${settings?.shop_name || "โรงเรือน"}`}
             </div>
           </div>
         </div>

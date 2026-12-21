@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Cloud,
   Coffee,
   LayoutGrid,
   Lock,
@@ -14,11 +15,18 @@ import {
   ShieldAlert,
   Store,
 } from "lucide-react";
-import type { StaffRole } from "@/lib/types";
+import {
+  getConfiguredGasUrl,
+  isStaticPagesBuild,
+  resolveAssetUrl,
+} from "@/lib/cloud-config";
+import type { ShopSettings, StaffRole } from "@/lib/types";
 
 interface AppShellProps {
   children: React.ReactNode;
   shopName?: string;
+  shopSubtitle?: string;
+  logoUrl?: string;
   promptpayDisplay?: string;
 }
 
@@ -55,22 +63,47 @@ const NAV_ITEMS: Array<{
   },
 ];
 
+function normalizeRoutePath(pathname: string): string {
+  const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
+  let clean = pathname || "/";
+  if (base && clean.startsWith(base)) {
+    clean = clean.slice(base.length) || "/";
+  }
+  if (clean.length > 1 && clean.endsWith("/")) {
+    clean = clean.slice(0, -1);
+  }
+  return clean;
+}
+
 function allowedRolesForPath(pathname: string): StaffRole[] {
-  if (pathname.startsWith("/admin")) return ["admin"];
-  if (pathname.startsWith("/kds")) return ["admin", "cashier", "kitchen"];
+  const clean = normalizeRoutePath(pathname);
+  if (clean.startsWith("/admin")) return ["admin"];
+  if (clean.startsWith("/kds")) return ["admin", "cashier", "kitchen"];
   return ["admin", "cashier"];
 }
 
 export default function AppShell({
   children,
-  shopName = "โรงเรือน",
-  promptpayDisplay = "PromptPay พร้อมใช้งาน",
+  shopName,
+  shopSubtitle,
+  logoUrl,
+  promptpayDisplay,
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const cleanPathname = useMemo(() => normalizeRoutePath(pathname), [pathname]);
 
   const [session, setSession] = useState<ActiveSession | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [brandSettings, setBrandSettings] = useState<Partial<ShopSettings>>({});
+  const [gasConnected, setGasConnected] = useState(false);
+
+  useEffect(() => {
+    const syncGas = () => setGasConnected(Boolean(getConfiguredGasUrl()));
+    syncGas();
+    window.addEventListener("rr-cloud-config-changed", syncGas);
+    return () => window.removeEventListener("rr-cloud-config-changed", syncGas);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -79,29 +112,66 @@ export default function AppShell({
       .then((data) => {
         if (!mounted) return;
         if (!data.session) {
-          router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+          router.replace(`/login?next=${encodeURIComponent(cleanPathname)}`);
           return;
         }
+        setBrandSettings((prev) => ({
+          ...prev,
+          shop_name: data.shopName || prev.shop_name,
+          shop_subtitle: data.shopSubtitle || prev.shop_subtitle,
+          logo_url: data.logoUrl !== undefined ? data.logoUrl : prev.logo_url,
+        }));
         setSession(data.session);
         setCheckingAuth(false);
       })
       .catch(() => {
         if (mounted) {
-          router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+          router.replace(`/login?next=${encodeURIComponent(cleanPathname)}`);
         }
       });
     return () => {
       mounted = false;
     };
-  }, [pathname, router]);
+  }, [cleanPathname, router]);
+
+  useEffect(() => {
+    if (!session) return;
+    let mounted = true;
+    fetch("/api/settings")
+      .then((r) => r.json())
+      .then((d) => {
+        if (mounted && d?.settings) {
+          setBrandSettings(d.settings);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [session]);
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     router.replace("/login");
   };
 
-  const allowedRoles = useMemo(() => allowedRolesForPath(pathname), [pathname]);
+  const allowedRoles = useMemo(
+    () => allowedRolesForPath(cleanPathname),
+    [cleanPathname]
+  );
   const isRolePermitted = session ? allowedRoles.includes(session.role) : false;
+
+  const finalShopName = shopName || brandSettings.shop_name || "โรงเรือน";
+  const finalSubtitle =
+    shopSubtitle || brandSettings.shop_subtitle || "Cafe & Bistro POS";
+  const finalLogo = resolveAssetUrl(
+    logoUrl !== undefined ? logoUrl : brandSettings.logo_url
+  );
+  const finalPromptPay =
+    promptpayDisplay ||
+    (brandSettings.promptpay_id
+      ? `PromptPay: ${brandSettings.promptpay_id}`
+      : "PromptPay พร้อมใช้งาน");
 
   if (checkingAuth || !session) {
     return (
@@ -118,7 +188,7 @@ export default function AppShell({
       >
         <Lock size={26} color="var(--accent)" />
         <div style={{ fontSize: 14, fontWeight: 500 }}>
-          กำลังตรวจสอบสิทธิ์พนักงาน โรงเรือน...
+          กำลังตรวจสอบสิทธิ์พนักงาน {finalShopName}...
         </div>
       </div>
     );
@@ -146,12 +216,47 @@ export default function AppShell({
           href={session.role === "kitchen" ? "/kds" : "/"}
           className="brand"
         >
-          <span className="brand-mark">
-            <Coffee size={20} />
+          <span
+            className="brand-mark"
+            style={
+              finalLogo
+                ? {
+                    padding: 0,
+                    overflow: "hidden",
+                    background: "#ffffff",
+                    border: "1px solid var(--border-soft)",
+                  }
+                : undefined
+            }
+          >
+            {finalLogo ? (
+              <img
+                src={finalLogo}
+                alt={finalShopName}
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "cover",
+                  display: "block",
+                }}
+              />
+            ) : (
+              <Coffee size={20} />
+            )}
           </span>
-          <div>
-            <div className="brand-title">{shopName}</div>
-            <div className="brand-sub">Cafe & Bistro POS</div>
+          <div style={{ minWidth: 0 }}>
+            <div className="brand-title">{finalShopName}</div>
+            <div
+              className="brand-sub"
+              style={{
+                maxWidth: 190,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {finalSubtitle}
+            </div>
           </div>
         </Link>
 
@@ -160,8 +265,8 @@ export default function AppShell({
             const Icon = item.icon;
             const active =
               item.href === "/"
-                ? pathname === "/"
-                : pathname.startsWith(item.href);
+                ? cleanPathname === "/"
+                : cleanPathname.startsWith(item.href);
             return (
               <Link
                 key={item.href}
@@ -176,9 +281,25 @@ export default function AppShell({
         </nav>
 
         <div className="topbar-meta">
+          {(gasConnected || isStaticPagesBuild()) && (
+            <Link
+              href="/admin"
+              className={`badge ${gasConnected ? "badge-matcha" : "badge-amber"}`}
+              style={{ padding: "5px 9px", fontSize: 11.5, textDecoration: "none" }}
+              title={
+                gasConnected
+                  ? "เชื่อมต่อฐานข้อมูล Google Sheets แล้ว"
+                  : "โหมดจำลองในเบราว์เซอร์ — คลิกเพื่อผูก Google Sheets"
+              }
+            >
+              <Cloud size={12} />
+              <span>{gasConnected ? "Google Sheets" : "รอผูก Sheets"}</span>
+            </Link>
+          )}
+
           <span className="pp-chip" title="สถานะพร้อมเพย์">
             <QrCode size={13} />
-            <span>{promptpayDisplay}</span>
+            <span>{finalPromptPay}</span>
           </span>
 
           <span
@@ -223,8 +344,12 @@ export default function AppShell({
               บัญชีนี้ไม่มีสิทธิ์เข้าถึงหน้านี้
             </h1>
             <p style={{ fontSize: 13.5, color: "var(--ink-secondary)" }}>
-              คุณกำลังใช้งานในสิทธิ์ <strong>{session.name} ({roleLabel})</strong>{" "}
-              หากต้องการเข้าหน้าหลังบ้านหรือหน้าอื่น กรุณาสลับรหัส PIN เป็นบัญชีเจ้าของร้าน (Admin)
+              คุณกำลังใช้งานในสิทธิ์{" "}
+              <strong>
+                {session.name} ({roleLabel})
+              </strong>{" "}
+              หากต้องการเข้าหน้าหลังบ้านหรือหน้าอื่น กรุณาสลับรหัส PIN เป็นบัญชีเจ้าของร้าน
+              (Admin)
             </p>
             <div style={{ display: "flex", gap: 10, marginTop: 6 }}>
               <Link

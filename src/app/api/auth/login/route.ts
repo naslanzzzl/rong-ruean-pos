@@ -20,6 +20,8 @@ export async function GET() {
       session,
       staff: staffList,
       shopName: settings.shop_name,
+      shopSubtitle: settings.shop_subtitle,
+      logoUrl: settings.logo_url || "",
     });
   } catch (err) {
     return NextResponse.json(

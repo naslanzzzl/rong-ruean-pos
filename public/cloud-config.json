@@ -1,0 +1,4 @@
+{
+  "gasWebAppUrl": "",
+  "note": "หากต้องการฝัง URL ของ Google Apps Script ถาวรสำหรับทุกเครื่อง ให้วางลิงก์ https://script.google.com/macros/s/.../exec ลงในช่อง gasWebAppUrl"
+}

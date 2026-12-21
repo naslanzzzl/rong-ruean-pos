@@ -51,6 +51,11 @@ export async function PUT(request: Request) {
       UPDATE settings SET
         shop_name = ?,
         shop_subtitle = ?,
+        shop_description = ?,
+        logo_url = ?,
+        opening_hours = ?,
+        social_contact = ?,
+        receipt_footer = ?,
         address = ?,
         phone = ?,
         tax_id = ?,
@@ -76,6 +81,11 @@ export async function PUT(request: Request) {
     `).run(
       body.shop_name ?? current.shop_name,
       body.shop_subtitle ?? current.shop_subtitle,
+      body.shop_description ?? current.shop_description ?? "",
+      body.logo_url ?? current.logo_url ?? "",
+      body.opening_hours ?? current.opening_hours ?? "",
+      body.social_contact ?? current.social_contact ?? "",
+      body.receipt_footer ?? current.receipt_footer ?? "",
       body.address ?? current.address,
       body.phone ?? current.phone,
       body.tax_id ?? current.tax_id,

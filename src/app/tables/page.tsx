@@ -60,8 +60,16 @@ export default function TablesPage() {
   }, [tables]);
 
   const openQrModal = async (tbl: DiningTable) => {
-    const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
-    const url = `${origin}/order/${tbl.code}`;
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
+    const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
+    const gasUrl =
+      typeof window !== "undefined"
+        ? window.localStorage.getItem("rr_pos_gas_webapp_url") || ""
+        : "";
+    const qs = new URLSearchParams({ table: tbl.code });
+    if (gasUrl) qs.set("gas", gasUrl);
+    const url = `${origin}${basePath}/order/?${qs.toString()}`;
     setQrModalTable(tbl);
     setTableOrderUrl(url);
     setTableQrImg("");
@@ -269,9 +277,27 @@ export default function TablesPage() {
                   width: "100%",
                 }}
               >
+                {settings?.logo_url && (
+                  <img
+                    src={settings.logo_url}
+                    alt={settings.shop_name || "โลโก้ร้าน"}
+                    style={{
+                      width: 54,
+                      height: 54,
+                      objectFit: "contain",
+                      borderRadius: 12,
+                      margin: "0 auto 8px",
+                    }}
+                  />
+                )}
                 <div style={{ fontWeight: 700, fontSize: 18 }}>
                   {settings?.shop_name || "โรงเรือน"}
                 </div>
+                {settings?.shop_subtitle && (
+                  <div style={{ fontSize: 11.5, color: "var(--ink-muted)", marginBottom: 4 }}>
+                    {settings.shop_subtitle}
+                  </div>
+                )}
                 <div style={{ fontSize: 13, color: "var(--ink-secondary)", marginBottom: 14 }}>
                   สแกนเพื่อสั่งอาหาร เครื่องดื่ม และชำระเงินพร้อมเพย์
                 </div>
@@ -303,14 +329,27 @@ export default function TablesPage() {
                     </div>
                   )}
                 </div>
-                <div className="mono" style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 10 }}>
+                {settings?.social_contact && (
+                  <div style={{ fontSize: 11.5, color: "var(--ink-secondary)", marginTop: 8 }}>
+                    {settings.social_contact}
+                  </div>
+                )}
+                <div
+                  className="mono"
+                  style={{
+                    fontSize: 10.5,
+                    color: "var(--ink-muted)",
+                    marginTop: 8,
+                    wordBreak: "break-all",
+                  }}
+                >
                   {tableOrderUrl}
                 </div>
               </div>
             </div>
             <div className="modal-footer">
               <Link
-                href={`/order/${qrModalTable.code}`}
+                href={`/order?table=${encodeURIComponent(qrModalTable.code)}`}
                 target="_blank"
                 className="btn btn-secondary"
               >

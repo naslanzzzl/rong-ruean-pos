@@ -21,6 +21,7 @@ import {
 import AppShell from "@/components/AppShell";
 import PaymentModal from "@/components/PaymentModal";
 import ReceiptModal from "@/components/ReceiptModal";
+import { resolveAssetUrl } from "@/lib/cloud-config";
 import type {
   Category,
   DiningTable,
@@ -388,6 +389,8 @@ function PosPageInner() {
   return (
     <AppShell
       shopName={settings?.shop_name}
+      shopSubtitle={settings?.shop_subtitle}
+      logoUrl={settings?.logo_url}
       promptpayDisplay={
         settings
           ? `PromptPay: ${settings.promptpay_id}`
@@ -473,7 +476,7 @@ function PosPageInner() {
                 onClick={() => openCustomizer(item)}
               >
                 <div className="menu-thumb">
-                  <img src={item.image_url} alt={item.name} />
+                  <img src={resolveAssetUrl(item.image_url)} alt={item.name} />
                   <span className="menu-station-tag">
                     {item.station === "kitchen"
                       ? "ครัวอาหาร"

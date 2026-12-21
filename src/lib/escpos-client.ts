@@ -43,9 +43,15 @@ export function renderReceiptCanvas(opts: {
   }
   ops.push({
     kind: "center",
-    text: `โทร ${settings.phone || "-"} | TAX ${settings.tax_id || "-"}`,
+    text: `โทร ${settings.phone || "-"}${settings.tax_id ? ` | TAX ${settings.tax_id}` : ""}`,
     size: fontBase - 4,
   });
+  if (settings.opening_hours) {
+    ops.push({ kind: "center", text: settings.opening_hours, size: fontBase - 5 });
+  }
+  if (settings.social_contact) {
+    ops.push({ kind: "center", text: settings.social_contact, size: fontBase - 5 });
+  }
 
   if (isTestPrint || !order) {
     ops.push({ kind: "divider" });
@@ -228,11 +234,17 @@ export function renderReceiptCanvas(opts: {
     }
 
     ops.push({ kind: "space", h: 12 });
-    ops.push({
-      kind: "center",
-      text: `ขอบคุณที่แวะมา ${settings.shop_name || "โรงเรือน"}`,
-      size: fontBase - 3,
-    });
+    const footerText =
+      settings.receipt_footer || `ขอบคุณที่แวะมา ${settings.shop_name || "โรงเรือน"}`;
+    for (const line of footerText.split("\n")) {
+      if (line.trim()) {
+        ops.push({
+          kind: "center",
+          text: line.trim(),
+          size: fontBase - 3,
+        });
+      }
+    }
   }
 
   ops.push({ kind: "space", h: 24 });
