@@ -130,7 +130,7 @@ export default function TablesPage() {
         <div>
           <h1>จัดการโต๊ะ & QR สั่งอาหาร</h1>
           <p>
-            ตรวจสอบสถานะโต๊ะ พิมพ์ QR ประจำโต๊ะให้ลูกค้าสแกนสั่งอาหารและจ่ายพร้อมเพย์เองได้ทันที
+            ตรวจสอบสถานะโต๊ะ พิมพ์ QR ประจำโต๊ะให้ลูกค้าสแกนสั่งอาหารจากโต๊ะได้ทันที (รับชำระเงินที่เคาน์เตอร์)
           </p>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
@@ -299,7 +299,7 @@ export default function TablesPage() {
                   </div>
                 )}
                 <div style={{ fontSize: 13, color: "var(--ink-secondary)", marginBottom: 14 }}>
-                  สแกนเพื่อสั่งอาหาร เครื่องดื่ม และชำระเงินพร้อมเพย์
+                  สแกนเพื่อสั่งอาหารและเครื่องดื่มจากโต๊ะ
                 </div>
                 <div
                   className="mono"

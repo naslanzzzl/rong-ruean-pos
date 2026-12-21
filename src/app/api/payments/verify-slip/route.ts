@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
+import { requireStaffRole } from "@/lib/auth";
 import {
   DATA_DIR,
   awardPointsForPaidOrder,
@@ -16,6 +17,13 @@ import { verifyBankSlip } from "@/lib/slip-verifier";
 const SLIP_DIR = path.join(DATA_DIR, "slips");
 
 export async function POST(request: Request) {
+  const { authorized } = await requireStaffRole(["admin", "cashier"]);
+  if (!authorized) {
+    return NextResponse.json(
+      { error: "ระบบชำระเงิน QR ฝั่งลูกค้าถูกปิดใช้งาน กรุณาชำระเงินที่เคาน์เตอร์" },
+      { status: 403 }
+    );
+  }
   try {
     const formData = await request.formData();
     const orderId = Number(formData.get("orderId"));

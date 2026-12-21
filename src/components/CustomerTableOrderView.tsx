@@ -8,13 +8,12 @@ import {
   Coffee,
   Minus,
   Plus,
-  QrCode,
   ShoppingBag,
   Sparkles,
+  Store,
   Wifi,
   X,
 } from "lucide-react";
-import PaymentModal from "@/components/PaymentModal";
 import { resolveAssetUrl } from "@/lib/cloud-config";
 import type {
   Category,
@@ -59,7 +58,6 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
   const [draftNote, setDraftNote] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
-  const [payingOrder, setPayingOrder] = useState<Order | null>(null);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
@@ -242,7 +240,7 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
               </h1>
               <div style={{ fontSize: 12, opacity: 0.85 }}>
                 {settings?.shop_subtitle ||
-                  "สั่งอาหารและชำระเงินพร้อมเพย์จากโต๊ะ"}
+                  "สแกนสั่งอาหารและเครื่องดื่มจากโต๊ะ"}
               </div>
             </div>
           </div>
@@ -322,7 +320,7 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
             style={activeTab !== "orders" ? { color: "#e8ddd1" } : undefined}
             onClick={() => setActiveTab("orders")}
           >
-            สถานะ & เช็คบิล ({unpaidOrders.length})
+            สถานะออเดอร์ ({unpaidOrders.length})
           </button>
         </div>
       </header>
@@ -550,14 +548,13 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
                     </div>
 
                     {ord.payment_status !== "paid" ? (
-                      <button
-                        type="button"
-                        className="btn btn-promptpay"
-                        onClick={() => setPayingOrder(ord)}
+                      <span
+                        className="badge badge-sand"
+                        style={{ padding: "6px 12px", fontSize: 12.5 }}
                       >
-                        <QrCode size={16} />
-                        จ่ายพร้อมเพย์ & แนบสลิป
-                      </button>
+                        <Store size={14} />
+                        ชำระเงินที่เคาน์เตอร์
+                      </span>
                     ) : (
                       <span className="badge badge-matcha">
                         <CheckCircle2 size={14} />
@@ -811,21 +808,6 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
             </div>
           </div>
         </div>
-      )}
-
-      {/* Customer Self PromptPay Payment Modal */}
-      {payingOrder && (
-        <PaymentModal
-          order={payingOrder}
-          settings={settings}
-          customerMode
-          onClose={() => setPayingOrder(null)}
-          onPaid={async () => {
-            setPayingOrder(null);
-            setBannerMsg("ตรวจสอบสลิปพร้อมเพย์สำเร็จ! ขอบคุณที่ใช้บริการ");
-            await loadAll();
-          }}
-        />
       )}
     </div>
   );

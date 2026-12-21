@@ -826,16 +826,22 @@ function dispatchRoute(method, route, query, body, session) {
     }
   }
   const invMatch = route.match(/^\/api\/inventory\/(\d+)$/);
-  if (invMatch && method === "PATCH") {
+  if (invMatch) {
     const deny = requireRole(session, ["admin"]);
     if (deny) return deny;
-    writeRowById(SHEET_NAMES.INVENTORY, Number(invMatch[1]), function (r) {
-      if (body.delta !== undefined) r.stock_qty = Math.max(0, Number(r.stock_qty || 0) + Number(body.delta));
-      if (body.stock_qty !== undefined) r.stock_qty = Math.max(0, Number(body.stock_qty));
-      r.updated_at = bkkNow();
-      return r;
-    });
-    return { ok: true };
+    if (method === "PATCH") {
+      writeRowById(SHEET_NAMES.INVENTORY, Number(invMatch[1]), function (r) {
+        if (body.delta !== undefined) r.stock_qty = Math.max(0, Number(r.stock_qty || 0) + Number(body.delta));
+        if (body.stock_qty !== undefined) r.stock_qty = Math.max(0, Number(body.stock_qty));
+        r.updated_at = bkkNow();
+        return r;
+      });
+      return { ok: true };
+    }
+    if (method === "DELETE") {
+      deleteRowById(SHEET_NAMES.INVENTORY, Number(invMatch[1]));
+      return { ok: true };
+    }
   }
 
   // 7. Tables
@@ -1286,8 +1292,10 @@ function dispatchRoute(method, route, query, body, session) {
     };
   }
 
-  // 12. PromptPay Slip Verification & Google Drive Upload
+  // 12. PromptPay Slip Verification & Google Drive Upload (Staff Only)
   if (route === "/api/payments/verify-slip" && method === "POST") {
+    const deny = requireRole(session, ["admin", "cashier"]);
+    if (deny) return deny;
     const orderId = Number(body.orderId);
     const splitId = body.splitId ? Number(body.splitId) : null;
     const manualApprove = Boolean(body.manualApprove);

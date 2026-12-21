@@ -603,14 +603,22 @@ export function handleBrowserStoreRequest(
     }
   }
   const invMatch = route.match(/^\/api\/inventory\/(\d+)$/);
-  if (invMatch && method === "PATCH") {
-    const ing = state.inventory.find((i) => i.id === Number(invMatch[1]));
-    if (ing) {
-      ing.stock_qty = Math.max(0, ing.stock_qty + Number(body.delta || 0));
-      ing.updated_at = bkkTimestamp();
-      saveStore(state);
+  if (invMatch) {
+    const ingId = Number(invMatch[1]);
+    if (method === "PATCH") {
+      const ing = state.inventory.find((i) => i.id === ingId);
+      if (ing) {
+        ing.stock_qty = Math.max(0, ing.stock_qty + Number(body.delta || 0));
+        ing.updated_at = bkkTimestamp();
+        saveStore(state);
+      }
+      return { status: 200, data: { ok: true } };
     }
-    return { status: 200, data: { ok: true } };
+    if (method === "DELETE") {
+      state.inventory = state.inventory.filter((i) => i.id !== ingId);
+      saveStore(state);
+      return { status: 200, data: { ok: true } };
+    }
   }
 
   // Tables

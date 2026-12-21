@@ -650,6 +650,22 @@ export default function AdminPage() {
     await loadAll();
   };
 
+  const deleteIngredient = async (id: number, name: string) => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(`ยืนยันลบวัตถุดิบ "${name}" ออกจากคลังสต็อกใช่ไหม?`)
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/inventory/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      showToast(`ลบวัตถุดิบ "${name}" เรียบร้อยแล้ว`);
+      await loadAll();
+    } else {
+      showToast("ลบวัตถุดิบไม่สำเร็จ");
+    }
+  };
+
   const handleAddIngredient = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!iName.trim()) return;
@@ -1611,6 +1627,7 @@ export default function AdminPage() {
                     <th>จุดสั่งซื้อขั้นต่ำ</th>
                     <th>สถานะ</th>
                     <th>เติม / ปรับสต็อกด่วน</th>
+                    <th>ลบ</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1660,6 +1677,18 @@ export default function AdminPage() {
                               +100
                             </button>
                           </div>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            id={`delete-ingredient-${ing.id}`}
+                            className="btn btn-danger btn-sm"
+                            onClick={() => deleteIngredient(ing.id, ing.name)}
+                            aria-label={`ลบวัตถุดิบ ${ing.name}`}
+                            title="ลบรายการวัตถุดิบนี้"
+                          >
+                            <Trash2 size={14} />
+                          </button>
                         </td>
                       </tr>
                     );
