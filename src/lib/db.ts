@@ -21,7 +21,7 @@ import type {
   StaffUser,
 } from "./types";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+export const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "cafe-pos.db");
 
 declare global {

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import {
+  DATA_DIR,
   awardPointsForPaidOrder,
   getDb,
   getSettings,
@@ -12,7 +13,7 @@ import {
 import { generatePromptPayPayload } from "@/lib/promptpay";
 import { verifyBankSlip } from "@/lib/slip-verifier";
 
-const SLIP_DIR = path.join(process.cwd(), "public", "uploads", "slips");
+const SLIP_DIR = path.join(DATA_DIR, "slips");
 
 export async function POST(request: Request) {
   try {
@@ -185,7 +186,7 @@ export async function POST(request: Request) {
     const fileName = `slip-${orderId}${splitId ? `-s${splitId}` : ""}-${Date.now()}${safeExt}`;
     const fullPath = path.join(SLIP_DIR, fileName);
     fs.writeFileSync(fullPath, buffer);
-    const publicPath = `/uploads/slips/${fileName}`;
+    const publicPath = `/api/slips/${fileName}`;
 
     const isDuplicateRef = (ref: string) => {
       const found = db

@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: rong-ruean-pos
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /app/data
+      - key: POS_AUTH_SECRET
+        generateValue: true
+    disk:
+      name: rong-ruean-data
+      mountPath: /app/data
+      sizeGB: 1

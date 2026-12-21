@@ -19,7 +19,27 @@
 
 ---
 
-## 2. วิธีที่ 1: ติดตั้งบนเครื่องคอมพิวเตอร์ / Mini PC ประจำร้าน (Local Wi-Fi)
+## 2. วิธีที่แนะนำ: ออนไลน์ขึ้นเว็บจริงผ่าน Railway หรือ Render (เชื่อมจาก GitHub ไม่ต้องตั้งเซิร์ฟเวอร์เอง)
+
+โปรเจกต์นี้ใส่ไฟล์ตั้งค่าอัตโนมัติ (`railway.json`, `render.yaml` และ `Dockerfile`) ไว้ให้แล้ว รองรับทั้งฐานข้อมูล SQLite ถาวรและรูปสลิปโอนเงินในโฟลเดอร์ `/app/data` เดียวกัน
+
+### ตัวเลือก A: Railway.com (แนะนำ — เร็วและตั้งค่าง่ายที่สุด)
+1. เข้าเว็บ **https://railway.com** แล้วกด **Login with GitHub** (ใช้บัญชี `naslanzzzl`)
+2. กด **New Project** -> เลือก **Deploy from GitHub repo** -> เลือก **`naslanzzzl/rong-ruean-pos`**
+3. คลิกที่กล่องบริการ `rong-ruean-pos` ที่เพิ่งสร้าง แล้วตั้งค่า 3 จุดนี้:
+   - **เพิ่มพื้นที่เก็บข้อมูลถาวร (Volume)**: คลิกขวาบนพื้นที่ว่าง (หรือกด `⌘K` / `Ctrl+K`) เลือก **Add Volume** ผูกกับบริการ `rong-ruean-pos` แล้วใส่ Mount Path เป็น **`/app/data`**
+   - **ตั้งรหัสลับระบบ (Variables)**: ไปที่แท็บ **Variables** -> เพิ่มตัวแปรชื่อ `POS_AUTH_SECRET` ค่าเป็นข้อความสุ่มยาวๆ (เช่น `rongruean-secret-2026-xyz987`)
+   - **เปิดลิงก์เว็บจริง (Domain)**: ไปที่แท็บ **Settings** -> หัวข้อ **Networking / Public Networking** -> กดปุ่ม **Generate Domain**
+4. รอ Build ประมาณ 1-2 นาที คุณจะได้ลิงก์เว็บจริงทันที เช่น `https://rong-ruean-pos-production.up.railway.app`
+
+### ตัวเลือก B: Render.com (ใช้ Blueprint อัตโนมัติ)
+1. เข้าเว็บ **https://dashboard.render.com** แล้วล็อกอินด้วย GitHub
+2. กดปุ่ม **New +** -> เลือก **Blueprint** -> เลือก repo **`naslanzzzl/rong-ruean-pos`**
+3. Render จะอ่านไฟล์ `render.yaml` เพื่อสร้าง `POS_AUTH_SECRET` และผูก Disk ถาวรที่ `/app/data` ให้อัตโนมัติ -> กด **Apply / Deploy** ได้เลย
+
+---
+
+## 3. วิธีที่ 2: ติดตั้งบนเครื่องคอมพิวเตอร์ / Mini PC ประจำร้าน (Local Wi-Fi)
 
 เหมาะสำหรับร้านที่ต้องการความเสถียรสูงสุด (เน็ตหลุดก็ยังขายหน้าร้านและสั่งพิมพ์เครื่องพิมพ์ LAN Port 9100 ได้)
 
