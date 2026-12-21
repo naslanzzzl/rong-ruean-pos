@@ -7,6 +7,7 @@ import {
   ChefHat,
   Coffee,
   Minus,
+  Pencil,
   Plus,
   QrCode,
   Receipt,
@@ -69,6 +70,7 @@ function PosPageInner() {
   const [regName, setRegName] = useState("");
 
   const [customizing, setCustomizing] = useState<MenuItem | null>(null);
+  const [editingCartKey, setEditingCartKey] = useState<string | null>(null);
   const [draftOptions, setDraftOptions] = useState<
     Record<string, SelectedOption[]>
   >({});
@@ -150,17 +152,31 @@ function PosPageInner() {
         defaults[g.id] = [];
       }
     }
+    setEditingCartKey(null);
     setDraftOptions(defaults);
     setDraftQty(1);
     setDraftNote("");
     setCustomizing(item);
   };
 
+  const openEditCartLine = (line: CartLine) => {
+    const grouped: Record<string, SelectedOption[]> = {};
+    for (const g of line.menuItem.option_groups || []) {
+      grouped[g.id] = line.options.filter((o) => o.groupName === g.name);
+    }
+    setEditingCartKey(line.key);
+    setDraftOptions(grouped);
+    setDraftQty(line.quantity);
+    setDraftNote(line.note || "");
+    setCustomizing(line.menuItem);
+  };
+
   const addToCart = (
     item: MenuItem,
     qty: number,
     options: SelectedOption[],
-    note: string
+    note: string,
+    replaceKey?: string | null
   ) => {
     const optionDelta = options.reduce((s, o) => s + o.priceDelta, 0);
     const unitPrice = item.price + optionDelta;
@@ -170,14 +186,15 @@ function PosPageInner() {
       .join("|")}-${note.trim()}`;
 
     setCart((prev) => {
-      const idx = prev.findIndex((l) => l.key === key);
+      const base = replaceKey ? prev.filter((l) => l.key !== replaceKey) : prev;
+      const idx = base.findIndex((l) => l.key === key);
       if (idx >= 0) {
-        const next = [...prev];
+        const next = [...base];
         next[idx] = { ...next[idx], quantity: next[idx].quantity + qty };
         return next;
       }
       return [
-        ...prev,
+        ...base,
         {
           key,
           menuItem: item,
@@ -883,17 +900,29 @@ function PosPageInner() {
                       alignItems: "center",
                     }}
                   >
-                    <span className="badge badge-sand" style={{ fontSize: 11 }}>
-                      {line.menuItem.station === "kitchen" ? (
-                        <>
-                          <ChefHat size={11} /> ครัว
-                        </>
-                      ) : (
-                        <>
-                          <Coffee size={11} /> บาร์น้ำ
-                        </>
-                      )}
-                    </span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <span className="badge badge-sand" style={{ fontSize: 11 }}>
+                        {line.menuItem.station === "kitchen" ? (
+                          <>
+                            <ChefHat size={11} /> ครัว
+                          </>
+                        ) : (
+                          <>
+                            <Coffee size={11} /> บาร์น้ำ
+                          </>
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: "2px 6px", fontSize: 11.5 }}
+                        onClick={() => openEditCartLine(line)}
+                        title="แก้ไขตัวเลือก คำบรรยาย หรือจำนวนของรายการนี้"
+                      >
+                        <Pencil size={11} />
+                        ปรับแต่ง
+                      </button>
+                    </div>
                     <div className="qty-control">
                       <button
                         type="button"
@@ -1209,7 +1238,10 @@ function PosPageInner() {
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => setCustomizing(null)}
+                onClick={() => {
+                  setCustomizing(null);
+                  setEditingCartKey(null);
+                }}
               >
                 ยกเลิก
               </button>
@@ -1219,11 +1251,12 @@ function PosPageInner() {
                 className="btn btn-primary"
                 onClick={() => {
                   const flat = Object.values(draftOptions).flat();
-                  addToCart(customizing, draftQty, flat, draftNote);
+                  addToCart(customizing, draftQty, flat, draftNote, editingCartKey);
                   setCustomizing(null);
+                  setEditingCartKey(null);
                 }}
               >
-                เพิ่มลงตะกร้า
+                {editingCartKey ? "บันทึกการปรับแต่ง" : "เพิ่มลงตะกร้า"}
               </button>
             </div>
           </div>

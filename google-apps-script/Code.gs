@@ -894,13 +894,57 @@ function dispatchRoute(method, route, query, body, session) {
     }
   }
   const tblMatch = route.match(/^\/api\/tables\/(\d+)$/);
-  if (tblMatch && method === "PATCH") {
+  if (tblMatch) {
     const deny = requireRole(session, ["admin", "cashier"]);
     if (deny) return deny;
-    writeRowById(SHEET_NAMES.TABLES, Number(tblMatch[1]), function (t) {
-      if (body.status) t.status = String(body.status);
-      return t;
-    });
+    if (method === "PATCH") {
+      writeRowById(SHEET_NAMES.TABLES, Number(tblMatch[1]), function (t) {
+        if (body.status) t.status = String(body.status);
+        return t;
+      });
+      return { ok: true };
+    }
+    if (method === "DELETE") {
+      deleteRowById(SHEET_NAMES.TABLES, Number(tblMatch[1]));
+      return { ok: true };
+    }
+  }
+
+  // 7b. Categories CRUD
+  if (route === "/api/categories") {
+    if (method === "GET") {
+      const cats = readRows(SHEET_NAMES.CATEGORIES).map(function (c) {
+        return {
+          id: Number(c.id),
+          name: String(c.name),
+          name_en: String(c.name_en || ""),
+          station: String(c.station || "bar"),
+          sort_order: Number(c.sort_order || 0),
+        };
+      });
+      return { categories: cats };
+    }
+    if (method === "POST") {
+      const deny = requireRole(session, ["admin"]);
+      if (deny) return deny;
+      const name = String(body.name || "").trim();
+      if (!name) return { __status: 400, error: "กรุณาระบุชื่อหมวดหมู่" };
+      const id = nextId(SHEET_NAMES.CATEGORIES);
+      const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.CATEGORIES);
+      sheet.appendRow([id, name, String(body.name_en || ""), body.station === "kitchen" ? "kitchen" : "bar", id]);
+      return { ok: true, id: id };
+    }
+  }
+  const catMatch = route.match(/^\/api\/categories\/(\d+)$/);
+  if (catMatch && method === "DELETE") {
+    const deny = requireRole(session, ["admin"]);
+    if (deny) return deny;
+    const catId = Number(catMatch[1]);
+    const inUse = readRows(SHEET_NAMES.MENU).some(function (m) { return Number(m.category_id) === catId; });
+    if (inUse) {
+      return { __status: 400, error: "ยังมีเมนูอยู่ในหมวดหมู่นี้ กรุณาย้ายหรือลบเมนูก่อน" };
+    }
+    deleteRowById(SHEET_NAMES.CATEGORIES, catId);
     return { ok: true };
   }
 

@@ -9,6 +9,7 @@ import {
   QrCode,
   RefreshCw,
   ShoppingCart,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -91,6 +92,17 @@ export default function TablesPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
     });
+    await loadData();
+  };
+
+  const deleteTable = async (tbl: DiningTable) => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(`ยืนยันลบโต๊ะ "${tbl.code} (${tbl.name})" ใช่ไหม?`)
+    ) {
+      return;
+    }
+    await fetch(`/api/tables/${tbl.id}`, { method: "DELETE" });
     await loadData();
   };
 
@@ -230,18 +242,29 @@ export default function TablesPage() {
                         เช็คบิลพร้อมเพย์
                       </button>
                     ) : (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm btn-block"
-                        onClick={() =>
-                          updateTableStatus(
-                            tbl,
-                            tbl.status === "available" ? "occupied" : "available"
-                          )
-                        }
-                      >
-                        {tbl.status === "available" ? "เปิดโต๊ะรับลูกค้า" : "เคลียร์โต๊ะว่าง"}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm btn-block"
+                          onClick={() =>
+                            updateTableStatus(
+                              tbl,
+                              tbl.status === "available" ? "occupied" : "available"
+                            )
+                          }
+                        >
+                          {tbl.status === "available" ? "เปิดโต๊ะรับลูกค้า" : "เคลียร์โต๊ะว่าง"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => deleteTable(tbl)}
+                          aria-label={`ลบโต๊ะ ${tbl.code}`}
+                          title="ลบโต๊ะนี้"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>

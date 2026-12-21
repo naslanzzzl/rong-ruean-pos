@@ -624,7 +624,11 @@ export function handleBrowserStoreRequest(
     if (method === "PATCH") {
       const ing = state.inventory.find((i) => i.id === ingId);
       if (ing) {
-        ing.stock_qty = Math.max(0, ing.stock_qty + Number(body.delta || 0));
+        if (body.stock_qty !== undefined) {
+          ing.stock_qty = Math.max(0, Number(body.stock_qty));
+        } else {
+          ing.stock_qty = Math.max(0, ing.stock_qty + Number(body.delta || 0));
+        }
         ing.updated_at = bkkTimestamp();
         saveStore(state);
       }
@@ -635,6 +639,38 @@ export function handleBrowserStoreRequest(
       saveStore(state);
       return { status: 200, data: { ok: true } };
     }
+  }
+
+  // Categories
+  if (route === "/api/categories") {
+    if (method === "GET") return { status: 200, data: { categories: state.categories } };
+    if (method === "POST") {
+      const name = String(body.name || "").trim();
+      if (!name) return { status: 400, data: { error: "กรุณาระบุชื่อหมวดหมู่" } };
+      const id = state.categories.reduce((m, c) => Math.max(m, c.id), 0) + 1;
+      state.categories.push({
+        id,
+        name,
+        name_en: String(body.name_en || ""),
+        station: body.station === "kitchen" ? "kitchen" : "bar",
+        sort_order: id,
+      });
+      saveStore(state);
+      return { status: 200, data: { ok: true, id, categories: state.categories } };
+    }
+  }
+  const catMatch = route.match(/^\/api\/categories\/(\d+)$/);
+  if (catMatch && method === "DELETE") {
+    const catId = Number(catMatch[1]);
+    if (state.menu.some((m) => m.category_id === catId)) {
+      return {
+        status: 400,
+        data: { error: "ยังมีเมนูอยู่ในหมวดหมู่นี้ กรุณาย้ายหรือลบเมนูก่อน" },
+      };
+    }
+    state.categories = state.categories.filter((c) => c.id !== catId);
+    saveStore(state);
+    return { status: 200, data: { ok: true, categories: state.categories } };
   }
 
   // Tables
@@ -674,13 +710,21 @@ export function handleBrowserStoreRequest(
     }
   }
   const tblMatch = route.match(/^\/api\/tables\/(\d+)$/);
-  if (tblMatch && method === "PATCH") {
-    const tbl = state.tables.find((t) => t.id === Number(tblMatch[1]));
-    if (tbl && body.status) {
-      tbl.status = body.status as DiningTable["status"];
-      saveStore(state);
+  if (tblMatch) {
+    const tblId = Number(tblMatch[1]);
+    if (method === "PATCH") {
+      const tbl = state.tables.find((t) => t.id === tblId);
+      if (tbl && body.status) {
+        tbl.status = body.status as DiningTable["status"];
+        saveStore(state);
+      }
+      return { status: 200, data: { ok: true } };
     }
-    return { status: 200, data: { ok: true } };
+    if (method === "DELETE") {
+      state.tables = state.tables.filter((t) => t.id !== tblId);
+      saveStore(state);
+      return { status: 200, data: { ok: true } };
+    }
   }
 
   // Members

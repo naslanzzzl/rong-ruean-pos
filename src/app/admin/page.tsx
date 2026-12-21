@@ -154,22 +154,20 @@ export default function AdminPage() {
   const [mStation, setMStation] = useState<"bar" | "kitchen">("bar");
   const [mImage, setMImage] = useState(IMAGE_PRESETS[0].url);
   const [uploadingMenuImg, setUploadingMenuImg] = useState(false);
-  const [mOptionPreset, setMOptionPreset] = useState<
-    "none" | "drink" | "food" | "custom"
-  >("drink");
-  const [mCustomGroupName, setMCustomGroupName] = useState("ตัวเลือกเพิ่มเติม");
-  const [mCustomChoicesText, setMCustomChoicesText] = useState(
-    "ร้อน, เย็น (+10), ปั่น (+15)"
-  );
-  const [mCustomMulti, setMCustomMulti] = useState(false);
+  const [mOptionGroups, setMOptionGroups] = useState<OptionGroup[]>([]);
 
-  // New ingredient form state
+  // Category quick add state
+  const [newCatName, setNewCatName] = useState("");
+  const [newCatStation, setNewCatStation] = useState<"bar" | "kitchen">("bar");
+
+  // New ingredient form & custom stock draft state
   const [iName, setIName] = useState("");
   const [iUnit, setIUnit] = useState("กรัม");
   const [iQty, setIQty] = useState("1000");
   const [iMin, setIMin] = useState("200");
   const [iCost, setICost] = useState("0.5");
   const [iCat, setICat] = useState("บาร์กาแฟ");
+  const [stockDrafts, setStockDrafts] = useState<Record<number, string>>({});
 
   // Shop logo & Google Apps Script Cloud connection state
   const [uploadingLogo, setUploadingLogo] = useState(false);
@@ -608,10 +606,7 @@ export default function AdminPage() {
     setMCat(categories.length > 0 ? String(categories[0].id) : "1");
     setMStation("bar");
     setMImage(IMAGE_PRESETS[0].url);
-    setMOptionPreset("drink");
-    setMCustomGroupName("ตัวเลือกเพิ่มเติม");
-    setMCustomChoicesText("ร้อน, เย็น (+10), ปั่น (+15)");
-    setMCustomMulti(false);
+    setMOptionGroups([]);
     setShowAddMenu(true);
   };
 
@@ -624,25 +619,12 @@ export default function AdminPage() {
     setMCat(String(item.category_id));
     setMStation(item.station);
     setMImage(item.image_url || IMAGE_PRESETS[0].url);
-
-    const groups = item.option_groups || [];
-    if (groups.length === 0) {
-      setMOptionPreset("none");
-    } else if (groups.some((g) => g.id === "sweetness")) {
-      setMOptionPreset("drink");
-    } else if (groups.some((g) => g.id === "spicy")) {
-      setMOptionPreset("food");
-    } else {
-      const first = groups[0];
-      setMOptionPreset("custom");
-      setMCustomGroupName(first.name || "ตัวเลือกเพิ่มเติม");
-      setMCustomMulti(Boolean(first.multi));
-      setMCustomChoicesText(
-        first.choices
-          .map((c) => (c.priceDelta > 0 ? `${c.label} (+${c.priceDelta})` : c.label))
-          .join(", ")
-      );
-    }
+    setMOptionGroups(
+      (item.option_groups || []).map((g) => ({
+        ...g,
+        choices: (g.choices || []).map((c) => ({ ...c })),
+      }))
+    );
     setShowAddMenu(true);
   };
 
@@ -664,80 +646,149 @@ export default function AdminPage() {
     }
   };
 
-  const buildMenuOptionGroups = (): OptionGroup[] => {
-    if (mOptionPreset === "none") return [];
-    if (mOptionPreset === "drink") {
-      return [
-        {
-          id: "sweetness",
-          name: "ระดับความหวาน",
-          required: true,
-          choices: [
-            { label: "หวานปกติ 100%", priceDelta: 0 },
-            { label: "หวานน้อย 50%", priceDelta: 0 },
-            { label: "หวาน 25%", priceDelta: 0 },
-            { label: "ไม่หวาน 0%", priceDelta: 0 },
-          ],
-        },
-        {
-          id: "milk",
-          name: "เปลี่ยนชนิดนม",
-          choices: [
-            { label: "นมสดปกติ", priceDelta: 0 },
-            { label: "นมโอ๊ต (Oat Milk)", priceDelta: 25 },
-          ],
-        },
-      ];
-    }
-    if (mOptionPreset === "food") {
-      return [
-        {
-          id: "spicy",
-          name: "ระดับความเผ็ด",
-          required: true,
-          choices: [
-            { label: "เผ็ดปกติ", priceDelta: 0 },
-            { label: "เผ็ดน้อย", priceDelta: 0 },
-            { label: "เผ็ดจัดจ้าน", priceDelta: 0 },
-          ],
-        },
-        {
-          id: "topping",
-          name: "ท็อปปิ้งเพิ่มเติม",
-          multi: true,
-          choices: [
-            { label: "ไข่ดาวกรอบ", priceDelta: 15 },
-            { label: "ไข่ออนเซ็น", priceDelta: 20 },
-          ],
-        },
-      ];
-    }
-    // Custom option group parsed from comma-separated text like "ร้อน, เย็น (+10), ปั่น (+15)"
-    const choices = mCustomChoicesText
-      .split(",")
-      .map((raw) => raw.trim())
-      .filter(Boolean)
-      .map((entry) => {
-        const match = entry.match(/^(.+?)\s*\(\s*\+?\s*(\d+(?:\.\d+)?)\s*\)\s*$/);
-        if (match) {
-          return { label: match[1].trim(), priceDelta: Number(match[2]) };
-        }
-        return { label: entry, priceDelta: 0 };
-      });
-    if (choices.length === 0) return [];
-    return [
+  const addOptionGroup = () => {
+    setMOptionGroups((prev) => [
+      ...prev,
       {
-        id: "custom-opt",
-        name: mCustomGroupName.trim() || "ตัวเลือกเพิ่มเติม",
-        required: !mCustomMulti,
-        multi: mCustomMulti,
-        choices,
+        id: `opt-${Date.now()}-${prev.length + 1}`,
+        name: "ตัวเลือกเพิ่มเติม",
+        required: false,
+        multi: false,
+        choices: [
+          { label: "ตัวเลือกที่ 1", priceDelta: 0 },
+          { label: "ตัวเลือกที่ 2", priceDelta: 10 },
+        ],
       },
-    ];
+    ]);
+  };
+
+  const appendOptionTemplate = (kind: "drink" | "food") => {
+    const templates: OptionGroup[] =
+      kind === "drink"
+        ? [
+            {
+              id: `sweetness-${Date.now()}`,
+              name: "ระดับความหวาน",
+              required: true,
+              multi: false,
+              choices: [
+                { label: "หวานปกติ 100%", priceDelta: 0 },
+                { label: "หวานน้อย 50%", priceDelta: 0 },
+                { label: "หวาน 25%", priceDelta: 0 },
+                { label: "ไม่หวาน 0%", priceDelta: 0 },
+              ],
+            },
+            {
+              id: `milk-${Date.now() + 1}`,
+              name: "เปลี่ยนชนิดนม / ท็อปปิ้ง",
+              required: false,
+              multi: true,
+              choices: [
+                { label: "นมสดปกติ", priceDelta: 0 },
+                { label: "นมโอ๊ต (Oat Milk)", priceDelta: 25 },
+                { label: "เพิ่มช็อตกาแฟ", priceDelta: 20 },
+              ],
+            },
+          ]
+        : [
+            {
+              id: `spicy-${Date.now()}`,
+              name: "ระดับความเผ็ด",
+              required: true,
+              multi: false,
+              choices: [
+                { label: "เผ็ดปกติ", priceDelta: 0 },
+                { label: "เผ็ดน้อย", priceDelta: 0 },
+                { label: "เผ็ดจัดจ้าน", priceDelta: 0 },
+              ],
+            },
+            {
+              id: `topping-${Date.now() + 1}`,
+              name: "ท็อปปิ้งเพิ่มเติม",
+              required: false,
+              multi: true,
+              choices: [
+                { label: "ไข่ดาวกรอบ", priceDelta: 15 },
+                { label: "ไข่ออนเซ็น", priceDelta: 20 },
+                { label: "พิเศษเพิ่มข้าว", priceDelta: 15 },
+              ],
+            },
+          ];
+    setMOptionGroups((prev) => [...prev, ...templates]);
+  };
+
+  const updateOptionGroupField = (
+    groupIdx: number,
+    patch: Partial<OptionGroup>
+  ) => {
+    setMOptionGroups((prev) =>
+      prev.map((g, i) => (i === groupIdx ? { ...g, ...patch } : g))
+    );
+  };
+
+  const removeOptionGroup = (groupIdx: number) => {
+    setMOptionGroups((prev) => prev.filter((_, i) => i !== groupIdx));
+  };
+
+  const addOptionChoice = (groupIdx: number) => {
+    setMOptionGroups((prev) =>
+      prev.map((g, i) =>
+        i === groupIdx
+          ? {
+              ...g,
+              choices: [...g.choices, { label: "", priceDelta: 0 }],
+            }
+          : g
+      )
+    );
+  };
+
+  const updateOptionChoice = (
+    groupIdx: number,
+    choiceIdx: number,
+    patch: { label?: string; priceDelta?: number }
+  ) => {
+    setMOptionGroups((prev) =>
+      prev.map((g, i) =>
+        i === groupIdx
+          ? {
+              ...g,
+              choices: g.choices.map((c, j) =>
+                j === choiceIdx ? { ...c, ...patch } : c
+              ),
+            }
+          : g
+      )
+    );
+  };
+
+  const removeOptionChoice = (groupIdx: number, choiceIdx: number) => {
+    setMOptionGroups((prev) =>
+      prev.map((g, i) =>
+        i === groupIdx
+          ? { ...g, choices: g.choices.filter((_, j) => j !== choiceIdx) }
+          : g
+      )
+    );
   };
 
   const handleSaveMenu = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedGroups: OptionGroup[] = mOptionGroups
+      .map((g, idx) => ({
+        id: g.id || `opt-${idx + 1}`,
+        name: g.name.trim() || `ตัวเลือก ${idx + 1}`,
+        required: Boolean(g.required && !g.multi),
+        multi: Boolean(g.multi),
+        choices: g.choices
+          .map((c) => ({
+            label: c.label.trim(),
+            priceDelta: Number(c.priceDelta || 0),
+          }))
+          .filter((c) => c.label.length > 0),
+      }))
+      .filter((g) => g.choices.length > 0);
+
     const payload = {
       name: mName,
       name_en: mNameEn,
@@ -746,7 +797,7 @@ export default function AdminPage() {
       category_id: Number(mCat),
       station: mStation,
       image_url: mImage || IMAGE_PRESETS[0].url,
-      option_groups: buildMenuOptionGroups(),
+      option_groups: cleanedGroups,
     };
     const res = editingMenuId
       ? await fetch(`/api/menu/${editingMenuId}`, {
@@ -765,11 +816,47 @@ export default function AdminPage() {
       setMName("");
       setMNameEn("");
       setMDesc("");
+      setMOptionGroups([]);
       showToast(editingMenuId ? "บันทึกการแก้ไขเมนูเรียบร้อย" : "เพิ่มเมนูใหม่เรียบร้อย");
       await loadAll();
     } else {
       showToast("บันทึกเมนูไม่สำเร็จ");
     }
+  };
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCatName.trim()) return;
+    const res = await fetch("/api/categories", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: newCatName.trim(), station: newCatStation }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "เพิ่มหมวดหมู่ไม่สำเร็จ");
+      return;
+    }
+    setNewCatName("");
+    showToast(`เพิ่มหมวดหมู่ "${newCatName.trim()}" เรียบร้อยแล้ว`);
+    await loadAll();
+  };
+
+  const handleDeleteCategory = async (cat: Category) => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(`ยืนยันลบหมวดหมู่ "${cat.name}" ใช่ไหม?`)
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/categories/${cat.id}`, { method: "DELETE" });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "ลบหมวดหมู่ไม่สำเร็จ");
+      return;
+    }
+    showToast(`ลบหมวดหมู่ "${cat.name}" แล้ว`);
+    await loadAll();
   };
 
   const toggleMenuAvailability = async (item: MenuItem) => {
@@ -793,6 +880,21 @@ export default function AdminPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ delta }),
     });
+    await loadAll();
+  };
+
+  const setExactStock = async (id: number) => {
+    const raw = stockDrafts[id];
+    if (raw === undefined || raw.trim() === "") return;
+    const qty = Math.max(0, Number(raw));
+    if (Number.isNaN(qty)) return;
+    await fetch(`/api/inventory/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stock_qty: qty }),
+    });
+    setStockDrafts((prev) => ({ ...prev, [id]: "" }));
+    showToast("อัปเดตจำนวนสต็อกเรียบร้อยแล้ว");
     await loadAll();
   };
 
@@ -1586,28 +1688,89 @@ export default function AdminPage() {
 
       {/* ==================== TAB 3: MENU MANAGEMENT ==================== */}
       {tab === "menu" && (
-        <div className="card card-pad">
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              marginBottom: 14,
-            }}
-          >
-            <h2 style={{ fontSize: 16, fontWeight: 600 }}>
-              รายการอาหารและเครื่องดื่มทั้งหมด
-            </h2>
-            <button
-              type="button"
-              id="open-add-menu-btn"
-              className="btn btn-primary"
-              onClick={openAddMenuModal}
-            >
-              <Plus size={16} />
-              เพิ่มเมนูใหม่
-            </button>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {/* Category Management Bar */}
+          <div className="card card-pad" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+              <div>
+                <h2 style={{ fontSize: 15, fontWeight: 600 }}>หมวดหมู่เมนู (เพิ่ม / ลบได้อิสระ)</h2>
+                <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                  หมวดหมู่จะแสดงเป็นแท็บตัวกรองบนหน้า POS และหน้าสั่งอาหาร QR
+                </div>
+              </div>
+              <form onSubmit={handleCreateCategory} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <input
+                  className="input"
+                  style={{ width: 190, padding: "6px 10px", fontSize: 13 }}
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  placeholder="ชื่อหมวดใหม่ เช่น ของทานเล่น"
+                />
+                <select
+                  className="select"
+                  style={{ width: 130, padding: "6px 8px", fontSize: 13 }}
+                  value={newCatStation}
+                  onChange={(e) => setNewCatStation(e.target.value as "bar" | "kitchen")}
+                >
+                  <option value="bar">บาร์เครื่องดื่ม</option>
+                  <option value="kitchen">ครัวอาหาร</option>
+                </select>
+                <button type="submit" className="btn btn-secondary btn-sm">
+                  <Plus size={14} />
+                  เพิ่มหมวดหมู่
+                </button>
+              </form>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {categories.map((cat) => (
+                <span
+                  key={cat.id}
+                  className="badge badge-sand"
+                  style={{ padding: "5px 10px", fontSize: 12.5, display: "inline-flex", alignItems: "center", gap: 6 }}
+                >
+                  <span>{cat.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCategory(cat)}
+                    title={`ลบหมวดหมู่ ${cat.name}`}
+                    style={{
+                      background: "transparent",
+                      border: "none",
+                      cursor: "pointer",
+                      color: "var(--crimson)",
+                      display: "inline-flex",
+                      padding: 0,
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                </span>
+              ))}
+            </div>
           </div>
+
+          <div className="card card-pad">
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: 14,
+              }}
+            >
+              <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+                รายการอาหารและเครื่องดื่มทั้งหมด
+              </h2>
+              <button
+                type="button"
+                id="open-add-menu-btn"
+                className="btn btn-primary"
+                onClick={openAddMenuModal}
+              >
+                <Plus size={16} />
+                เพิ่มเมนูใหม่
+              </button>
+            </div>
 
           <div className="data-table-wrap">
             <table className="data-table">
@@ -1707,6 +1870,7 @@ export default function AdminPage() {
                 ))}
               </tbody>
             </table>
+          </div>
           </div>
         </div>
       )}
@@ -1829,7 +1993,7 @@ export default function AdminPage() {
                           )}
                         </td>
                         <td>
-                          <div style={{ display: "flex", gap: 6 }}>
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm mono"
@@ -1850,6 +2014,33 @@ export default function AdminPage() {
                               onClick={() => adjustStock(ing.id, 100)}
                             >
                               +100
+                            </button>
+                            <input
+                              type="number"
+                              min="0"
+                              className="input mono"
+                              style={{ width: 78, padding: "4px 7px", fontSize: 12 }}
+                              placeholder="ตั้งค่า..."
+                              value={stockDrafts[ing.id] ?? ""}
+                              onChange={(e) =>
+                                setStockDrafts((prev) => ({
+                                  ...prev,
+                                  [ing.id]: e.target.value,
+                                }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  setExactStock(ing.id);
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setExactStock(ing.id)}
+                            >
+                              ปรับ
                             </button>
                           </div>
                         </td>
@@ -3118,7 +3309,7 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              {/* Menu Option Group Selector */}
+              {/* Unlimited Multi-Group Dynamic Option Builder */}
               <div
                 style={{
                   padding: 12,
@@ -3129,68 +3320,183 @@ export default function AdminPage() {
                   gap: 10,
                 }}
               >
-                <div className="field">
-                  <label htmlFor="menu-option-preset-select">
-                    ตัวเลือกปรับแต่งของเมนู (แคชเชียร์และลูกค้าสามารถพิมพ์คำบรรยายเพิ่มเติมได้ทุกเมนู)
-                  </label>
-                  <select
-                    id="menu-option-preset-select"
-                    className="select"
-                    value={mOptionPreset}
-                    onChange={(e) =>
-                      setMOptionPreset(
-                        e.target.value as "none" | "drink" | "food" | "custom"
-                      )
-                    }
-                  >
-                    <option value="none">ไม่มีปุ่มตัวเลือก (พิมพ์คำบรรยาย / หมายเหตุเองตามต้องการ)</option>
-                    <option value="drink">ชุดเครื่องดื่ม (ระดับความหวาน + เปลี่ยนชนิดนม)</option>
-                    <option value="food">ชุดอาหาร (ระดับความเผ็ด + ท็อปปิ้งเพิ่มเติม)</option>
-                    <option value="custom">กำหนดปุ่มตัวเลือกเองตามต้องการ</option>
-                  </select>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 8,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                      ตัวเลือกปรับแต่งของเมนู ({mOptionGroups.length} กลุ่ม)
+                    </div>
+                    <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                      เพิ่ม/ลบกลุ่มตัวเลือกและรายการย่อยพร้อมราคาบวกเพิ่ม (+฿) ได้อิสระไม่จำกัด
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => appendOptionTemplate("drink")}
+                    >
+                      + ชุดเครื่องดื่ม
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => appendOptionTemplate("food")}
+                    >
+                      + ชุดอาหาร
+                    </button>
+                    <button
+                      type="button"
+                      id="add-option-group-btn"
+                      className="btn btn-primary btn-sm"
+                      onClick={addOptionGroup}
+                    >
+                      <Plus size={13} />
+                      เพิ่มกลุ่มตัวเลือก
+                    </button>
+                  </div>
                 </div>
 
-                {mOptionPreset === "custom" && (
-                  <div style={{ display: "grid", gap: 8 }}>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 10, alignItems: "end" }}>
-                      <div className="field">
-                        <label>ชื่อกลุ่มตัวเลือก</label>
-                        <input
-                          className="input"
-                          value={mCustomGroupName}
-                          onChange={(e) => setMCustomGroupName(e.target.value)}
-                          placeholder="เช่น รูปแบบเสิร์ฟ / ขนาดแก้ว / ท็อปปิ้ง"
-                        />
-                      </div>
-                      <label
+                {mOptionGroups.length === 0 ? (
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: "var(--ink-muted)",
+                      textAlign: "center",
+                      padding: "8px 0",
+                    }}
+                  >
+                    ยังไม่มีกลุ่มตัวเลือก — กดปุ่มด้านบนเพื่อเพิ่มกลุ่มตัวเลือก (และทุกเมนูยังคงมีช่องพิมพ์คำบรรยาย/หมายเหตุเพิ่มเติมเสมอ)
+                  </div>
+                ) : (
+                  <div style={{ display: "grid", gap: 10 }}>
+                    {mOptionGroups.map((group, gIdx) => (
+                      <div
+                        key={group.id || gIdx}
                         style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 6,
-                          fontSize: 12.5,
-                          paddingBottom: 9,
-                          cursor: "pointer",
+                          background: "#ffffff",
+                          border: "1px solid var(--border-soft)",
+                          borderRadius: 10,
+                          padding: 10,
+                          display: "grid",
+                          gap: 8,
                         }}
                       >
-                        <input
-                          type="checkbox"
-                          checked={mCustomMulti}
-                          onChange={(e) => setMCustomMulti(e.target.checked)}
-                        />
-                        เลือกได้หลายอย่าง
-                      </label>
-                    </div>
-                    <div className="field">
-                      <label>
-                        รายการตัวเลือก (คั่นด้วยจุลภาค , ใส่ราคาเพิ่มในวงเล็บเช่น เย็น (+10))
-                      </label>
-                      <input
-                        className="input"
-                        value={mCustomChoicesText}
-                        onChange={(e) => setMCustomChoicesText(e.target.value)}
-                        placeholder="ร้อน, เย็น (+10), ปั่น (+15)"
-                      />
-                    </div>
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "1fr auto auto",
+                            gap: 8,
+                            alignItems: "center",
+                          }}
+                        >
+                          <input
+                            className="input"
+                            style={{ padding: "5px 9px", fontSize: 13, fontWeight: 600 }}
+                            value={group.name}
+                            onChange={(e) =>
+                              updateOptionGroupField(gIdx, { name: e.target.value })
+                            }
+                            placeholder="ชื่อกลุ่ม เช่น ระดับความหวาน / ท็อปปิ้ง"
+                          />
+                          <label
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 5,
+                              fontSize: 12,
+                              cursor: "pointer",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={Boolean(group.multi)}
+                              onChange={(e) =>
+                                updateOptionGroupField(gIdx, {
+                                  multi: e.target.checked,
+                                })
+                              }
+                            />
+                            เลือกได้หลายข้อ
+                          </label>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => removeOptionGroup(gIdx)}
+                            title="ลบกลุ่มตัวเลือกนี้"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+
+                        <div style={{ display: "grid", gap: 6 }}>
+                          {group.choices.map((ch, cIdx) => (
+                            <div
+                              key={cIdx}
+                              style={{
+                                display: "grid",
+                                gridTemplateColumns: "1fr 92px auto",
+                                gap: 6,
+                                alignItems: "center",
+                              }}
+                            >
+                              <input
+                                className="input"
+                                style={{ padding: "4px 8px", fontSize: 12.5 }}
+                                value={ch.label}
+                                onChange={(e) =>
+                                  updateOptionChoice(gIdx, cIdx, {
+                                    label: e.target.value,
+                                  })
+                                }
+                                placeholder="ชื่อตัวเลือก เช่น เย็น / ไข่มุก / ไข่ดาว"
+                              />
+                              <input
+                                type="number"
+                                className="input mono"
+                                style={{ padding: "4px 8px", fontSize: 12.5 }}
+                                value={ch.priceDelta}
+                                onChange={(e) =>
+                                  updateOptionChoice(gIdx, cIdx, {
+                                    priceDelta: Number(e.target.value),
+                                  })
+                                }
+                                placeholder="+฿"
+                                title="ราคาบวกเพิ่ม (บาท)"
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => removeOptionChoice(gIdx, cIdx)}
+                                title="ลบตัวเลือกนี้"
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ fontSize: 12, padding: "4px 10px" }}
+                            onClick={() => addOptionChoice(gIdx)}
+                          >
+                            <Plus size={12} />
+                            เพิ่มรายการตัวเลือกย่อย
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
