@@ -1051,7 +1051,9 @@ function dispatchRoute(method, route, query, body, session) {
       } else if (query.scope === "unpaid") {
         list = list.filter(function (o) { return o.payment_status !== "paid" && o.status !== "cancelled"; });
       } else if (query.scope === "kds") {
-        list = list.filter(function (o) { return o.status !== "completed" && o.status !== "cancelled"; });
+        list = list.filter(function (o) {
+          return o.status === "pending" || o.status === "preparing" || o.status === "ready";
+        });
       }
       return { orders: list };
     }
@@ -1172,7 +1174,7 @@ function dispatchRoute(method, route, query, body, session) {
         try { items = JSON.parse(String(r.items_json || "[]")); } catch (_) {}
 
         if (Array.isArray(body.replace_items)) {
-          if (String(r.payment_status) === "paid") {
+          if (String(r.payment_status) === "paid" && !body.allow_paid_edit) {
             patchError = { __status: 400, error: "บิลนี้ชำระเงินแล้ว ไม่สามารถแก้ไขรายการได้" };
             return r;
           }

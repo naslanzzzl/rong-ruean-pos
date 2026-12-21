@@ -242,6 +242,7 @@ export default function EditOrderModal({
         body: JSON.stringify({
           replace_items: items,
           note: orderNote,
+          allow_paid_edit: true,
         }),
       });
       const data = await res.json();
@@ -275,6 +276,7 @@ export default function EditOrderModal({
         body: JSON.stringify({
           replace_items: [],
           note: orderNote || "ยกเลิกบิล (วัตถุดิบหมด)",
+          allow_paid_edit: true,
         }),
       });
       const data = await res.json();

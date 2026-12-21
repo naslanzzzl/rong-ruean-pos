@@ -813,8 +813,8 @@ export function handleBrowserStoreRequest(
           (o) => o.payment_status !== "paid" && o.status !== "cancelled"
         );
       } else if (query.scope === "kds") {
-        list = list.filter(
-          (o) => o.status !== "completed" && o.status !== "cancelled"
+        list = list.filter((o) =>
+          ["pending", "preparing", "ready"].includes(o.status)
         );
       }
       return { status: 200, data: { orders: list } };
@@ -958,7 +958,7 @@ export function handleBrowserStoreRequest(
     if (method === "GET") return { status: 200, data: { order: ord } };
     if (method === "PATCH") {
       if (Array.isArray(body.replace_items)) {
-        if (ord.payment_status === "paid") {
+        if (ord.payment_status === "paid" && !body.allow_paid_edit) {
           return {
             status: 400,
             data: { error: "บิลนี้ชำระเงินแล้ว ไม่สามารถแก้ไขรายการได้" },

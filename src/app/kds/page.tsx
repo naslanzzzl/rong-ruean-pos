@@ -43,8 +43,11 @@ export default function KdsPage() {
   }, [loadKds]);
 
   const visibleOrders = useMemo(() => {
-    if (stationFilter === "all") return orders;
-    return orders
+    const active = orders.filter((ord) =>
+      ["pending", "preparing", "ready"].includes(ord.status)
+    );
+    if (stationFilter === "all") return active;
+    return active
       .map((ord) => ({
         ...ord,
         items: ord.items.filter((it) => it.station === stationFilter),
@@ -79,13 +82,16 @@ export default function KdsPage() {
     const remaining = fullOrder.items.filter((i) => i.id !== itemId);
     const msg =
       remaining.length === 0
-        ? `ลบ "${itemName}" ซึ่งเป็นรายการสุดท้าย ระบบจะยกเลิกบิล ${ord.order_no} ยืนยันไหม?`
+        ? `ลบ "${itemName}" ซึ่งเป็นรายการสุดท้าย ระบบจะเคลียร์/ยกเลิกบิล ${ord.order_no} ออกจากจอครัว ยืนยันไหม?`
         : `ยืนยันลบรายการ "${itemName}" ออกจากบิล ${ord.order_no} ใช่ไหม?`;
     if (typeof window !== "undefined" && !window.confirm(msg)) return;
     await fetch(`/api/orders/${ord.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ replace_items: remaining }),
+      body: JSON.stringify({
+        replace_items: remaining,
+        allow_paid_edit: true,
+      }),
     });
     await loadKds();
   };
@@ -102,9 +108,35 @@ export default function KdsPage() {
       body: JSON.stringify(
         ord.payment_status === "paid"
           ? { status: "served" }
-          : { replace_items: [], note: ord.note || "ยกเลิกจากจอครัว" }
+          : { replace_items: [], note: ord.note || "ยกเลิกจากจอครัว", allow_paid_edit: true }
       ),
     });
+    await loadKds();
+  };
+
+  const clearAllKds = async () => {
+    if (visibleOrders.length === 0) return;
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `ยืนยันล้าง/เคลียร์ออเดอร์ทั้งหมดบนหน้าจอครัว (${visibleOrders.length} บิล) ใช่ไหม?`
+      )
+    ) {
+      return;
+    }
+    await Promise.all(
+      visibleOrders.map((ord) =>
+        fetch(`/api/orders/${ord.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            ord.payment_status === "paid"
+              ? { status: "served" }
+              : { replace_items: [], note: ord.note || "ล้างรายการจากจอครัว", allow_paid_edit: true }
+          ),
+        })
+      )
+    );
     await loadKds();
   };
 
@@ -118,13 +150,15 @@ export default function KdsPage() {
   return (
     <AppShell
       shopName={settings?.shop_name}
+      shopSubtitle={settings?.shop_subtitle}
+      logoUrl={settings?.logo_url}
       promptpayDisplay={settings ? `PromptPay: ${settings.promptpay_id}` : undefined}
     >
       <div className="page-header">
         <div>
           <h1>หน้าจอครัว & บาร์น้ำ (KDS)</h1>
           <p>
-            ติดตามคิวออเดอร์แบบเรียลไทม์ แยกสเตชั่นครัวอาหารและบาร์เครื่องดื่ม อัปเดตอัตโนมัติทุก 5 วินาที
+            ติดตามคิวออเดอร์แบบเรียลไทม์ ปรับแต่งหรือลบรายการที่วัตถุดิบหมดได้ทันที อัปเดตอัตโนมัติทุก 5 วินาที
           </p>
         </div>
 
@@ -159,6 +193,19 @@ export default function KdsPage() {
             <RefreshCw size={14} />
             {lastUpdated || "รีเฟรช"}
           </button>
+
+          {visibleOrders.length > 0 && (
+            <button
+              type="button"
+              id="clear-all-kds-btn"
+              className="btn btn-danger btn-sm"
+              onClick={clearAllKds}
+              title="เคลียร์/ล้างออเดอร์ที่แสดงอยู่ทั้งหมดออกจากจอครัว"
+            >
+              <Trash2 size={14} />
+              ล้างจอครัว ({visibleOrders.length})
+            </button>
+          )}
         </div>
       </div>
 
@@ -250,30 +297,26 @@ export default function KdsPage() {
                     </div>
 
                     <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
-                      {ord.payment_status !== "paid" && (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            style={{ padding: "5px 7px" }}
-                            onClick={() =>
-                              setEditingOrder(orders.find((o) => o.id === ord.id) || ord)
-                            }
-                            title="ปรับแต่งรายการนี้ (เช่น เปลี่ยนตัวเลือก / หมายเหตุ)"
-                          >
-                            <Pencil size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            style={{ padding: "5px 7px" }}
-                            onClick={() => removeItemFromKds(ord, it.id, it.item_name)}
-                            title="ลบรายการนี้ออกจากบิล (เช่น วัตถุดิบหมด)"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </>
-                      )}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: "5px 7px" }}
+                        onClick={() =>
+                          setEditingOrder(orders.find((o) => o.id === ord.id) || ord)
+                        }
+                        title="ปรับแต่งรายการนี้ (เช่น เปลี่ยนตัวเลือก / หมายเหตุ)"
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        style={{ padding: "5px 7px" }}
+                        onClick={() => removeItemFromKds(ord, it.id, it.item_name)}
+                        title="ลบรายการนี้ออกจากบิล (เช่น วัตถุดิบหมด)"
+                      >
+                        <Trash2 size={13} />
+                      </button>
                       <button
                         type="button"
                         className={`btn btn-sm ${
@@ -320,20 +363,18 @@ export default function KdsPage() {
                 >
                   <Trash2 size={14} />
                 </button>
-                {ord.payment_status !== "paid" && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() =>
-                      setEditingOrder(orders.find((o) => o.id === ord.id) || ord)
-                    }
-                    title="แก้ไขรายการ / สลับตัวเลือก / ลบเมนูที่วัตถุดิบหมดก่อนจ่ายเงิน"
-                    style={{ flexShrink: 0 }}
-                  >
-                    <Pencil size={14} />
-                    แก้ไขบิล
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() =>
+                    setEditingOrder(orders.find((o) => o.id === ord.id) || ord)
+                  }
+                  title="แก้ไขรายการ / สลับตัวเลือก / ลบเมนูที่วัตถุดิบหมด"
+                  style={{ flexShrink: 0 }}
+                >
+                  <Pencil size={14} />
+                  แก้ไขบิล
+                </button>
                 {ord.status === "pending" && (
                   <button
                     type="button"

@@ -59,9 +59,9 @@ export async function PATCH(
       return NextResponse.json({ error: "ไม่พบออเดอร์นี้" }, { status: 404 });
     }
 
-    // Edit items / notes on an unpaid order (e.g., ingredient ran out after sending to kitchen)
+    // Edit items / notes on an order (e.g., ingredient ran out after sending to kitchen)
     if (Array.isArray(body.replace_items)) {
-      if (existing.payment_status === "paid") {
+      if (existing.payment_status === "paid" && !body.allow_paid_edit) {
         return NextResponse.json(
           { error: "บิลนี้ชำระเงินแล้ว ไม่สามารถแก้ไขรายการได้" },
           { status: 400 }
