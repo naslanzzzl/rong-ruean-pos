@@ -775,11 +775,17 @@ function dispatchRoute(method, route, query, body, session) {
     const deny = requireRole(session, ["admin"]);
     if (deny) return deny;
     const itemId = Number(menuMatch[1]);
-    if (method === "PATCH") {
+    if (method === "PATCH" || method === "PUT") {
       writeRowById(SHEET_NAMES.MENU, itemId, function (m) {
         if (body.is_available !== undefined) m.is_available = body.is_available ? 1 : 0;
+        if (body.category_id !== undefined) m.category_id = Number(body.category_id);
         if (body.name !== undefined) m.name = String(body.name);
+        if (body.name_en !== undefined) m.name_en = String(body.name_en);
+        if (body.description !== undefined) m.description = String(body.description);
         if (body.price !== undefined) m.price = Number(body.price);
+        if (body.station !== undefined) m.station = String(body.station);
+        if (body.image_url !== undefined) m.image_url = String(body.image_url);
+        if (body.option_groups !== undefined) m.option_groups_json = JSON.stringify(body.option_groups || []);
         return m;
       });
       return { ok: true };

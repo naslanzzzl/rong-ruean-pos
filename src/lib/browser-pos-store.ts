@@ -557,7 +557,9 @@ export function handleBrowserStoreRequest(
         price: Number(body.price || 0),
         station: body.station === "kitchen" ? "kitchen" : "bar",
         image_url: String(body.image_url || "/images/menu/iced-latte.jpg"),
-        option_groups: [],
+        option_groups: Array.isArray(body.option_groups)
+          ? (body.option_groups as MenuItem["option_groups"])
+          : [],
         is_available: true,
         is_featured: false,
       });
@@ -568,10 +570,24 @@ export function handleBrowserStoreRequest(
   const menuMatch = route.match(/^\/api\/menu\/(\d+)$/);
   if (menuMatch) {
     const id = Number(menuMatch[1]);
-    if (method === "PATCH") {
+    if (method === "PATCH" || method === "PUT") {
       const item = state.menu.find((m) => m.id === id);
-      if (item && body.is_available !== undefined) {
-        item.is_available = Boolean(body.is_available);
+      if (item) {
+        if (body.is_available !== undefined) item.is_available = Boolean(body.is_available);
+        if (body.category_id !== undefined) {
+          item.category_id = Number(body.category_id);
+          item.category_name =
+            state.categories.find((c) => c.id === item.category_id)?.name || item.category_name;
+        }
+        if (body.name !== undefined) item.name = String(body.name);
+        if (body.name_en !== undefined) item.name_en = String(body.name_en);
+        if (body.description !== undefined) item.description = String(body.description);
+        if (body.price !== undefined) item.price = Number(body.price);
+        if (body.station !== undefined) item.station = body.station === "kitchen" ? "kitchen" : "bar";
+        if (body.image_url !== undefined) item.image_url = String(body.image_url);
+        if (body.option_groups !== undefined && Array.isArray(body.option_groups)) {
+          item.option_groups = body.option_groups as MenuItem["option_groups"];
+        }
         saveStore(state);
       }
       return { status: 200, data: { ok: true } };

@@ -136,12 +136,8 @@ function PosPageInner() {
   }, [menuItems, selectedCat, search]);
 
   const openCustomizer = (item: MenuItem) => {
-    if (!item.option_groups || item.option_groups.length === 0) {
-      addToCart(item, 1, [], "");
-      return;
-    }
     const defaults: Record<string, SelectedOption[]> = {};
-    for (const g of item.option_groups) {
+    for (const g of item.option_groups || []) {
       if (g.required && g.choices.length > 0) {
         defaults[g.id] = [
           {
@@ -1166,15 +1162,15 @@ function PosPageInner() {
 
               <div className="field">
                 <label htmlFor="custom-item-note">
-                  หมายเหตุเพิ่มเติม (เช่น แยกน้ำแข็ง / ไม่ใส่ผัก)
+                  คำบรรยาย / หมายเหตุเพิ่มเติมตามต้องการ (เช่น แยกน้ำแข็ง, หวานน้อย, ไม่ใส่ผัก)
                 </label>
-                <input
+                <textarea
                   id="custom-item-note"
-                  type="text"
+                  rows={2}
                   className="input"
                   value={draftNote}
                   onChange={(e) => setDraftNote(e.target.value)}
-                  placeholder="ระบุคำขอพิเศษ..."
+                  placeholder="พิมพ์คำบรรยายหรือคำขอพิเศษได้ตามต้องการ..."
                 />
               </div>
 

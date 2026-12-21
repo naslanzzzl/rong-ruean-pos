@@ -128,6 +128,53 @@ export async function compressLogoFileToDataUrl(file: File): Promise<string> {
   });
 }
 
+/**
+ * Resize & compress an uploaded menu photo so it looks crisp in cards while staying
+ * compact enough (< 42,000 chars) to store inside a single Google Sheets cell or localStorage.
+ */
+export async function compressMenuImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("อ่านไฟล์รูปภาพเมนูไม่สำเร็จ"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("รูปแบบไฟล์รูปภาพไม่ถูกต้อง"));
+      img.onload = () => {
+        const maxW = 420;
+        const maxH = 320;
+        let width = img.width;
+        let height = img.height;
+        const ratio = Math.min(maxW / width, maxH / height, 1);
+        width = Math.max(1, Math.round(width * ratio));
+        height = Math.max(1, Math.round(height * ratio));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("ไม่สามารถประมวลผลรูปเมนูได้"));
+          return;
+        }
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+
+        let dataUrl = canvas.toDataURL("image/webp", 0.8);
+        if (dataUrl.length > 42000) {
+          dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+        }
+        if (dataUrl.length > 44000) {
+          dataUrl = canvas.toDataURL("image/jpeg", 0.55);
+        }
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 declare global {
   interface Window {
     __rrOriginalFetch?: typeof window.fetch;

@@ -92,12 +92,8 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
   );
 
   const openCustomizer = (item: MenuItem) => {
-    if (!item.option_groups || item.option_groups.length === 0) {
-      addLine(item, 1, [], "");
-      return;
-    }
     const defaults: Record<string, SelectedOption[]> = {};
-    for (const g of item.option_groups) {
+    for (const g of item.option_groups || []) {
       if (g.required && g.choices.length > 0) {
         defaults[g.id] = [
           {
@@ -666,12 +662,13 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
                 </div>
               ))}
               <div className="field">
-                <label>หมายเหตุถึงครัว/บาร์น้ำ</label>
-                <input
+                <label>คำบรรยาย / หมายเหตุถึงครัวหรือบาร์น้ำตามต้องการ</label>
+                <textarea
+                  rows={2}
                   className="input"
                   value={draftNote}
                   onChange={(e) => setDraftNote(e.target.value)}
-                  placeholder="เช่น ไม่ใส่ผักชี, แยกน้ำแข็ง"
+                  placeholder="พิมพ์คำบรรยายหรือคำขอพิเศษ เช่น ไม่ใส่ผักชี, แยกน้ำแข็ง, หวานน้อย..."
                 />
               </div>
               <div

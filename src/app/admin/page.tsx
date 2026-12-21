@@ -14,6 +14,7 @@ import {
   ImagePlus,
   KeyRound,
   Package,
+  Pencil,
   Plus,
   Printer,
   QrCode,
@@ -28,6 +29,7 @@ import {
 import AppShell from "@/components/AppShell";
 import {
   compressLogoFileToDataUrl,
+  compressMenuImageToDataUrl,
   getConfiguredGasUrl,
   resolveAssetUrl,
   setConfiguredGasUrl,
@@ -44,6 +46,7 @@ import type {
   Ingredient,
   Member,
   MenuItem,
+  OptionGroup,
   PaymentRecord,
   PointTransaction,
   ShopSettings,
@@ -140,8 +143,9 @@ export default function AdminPage() {
   const [memName, setMemName] = useState("");
   const [memWelcome, setMemWelcome] = useState("10");
 
-  // New menu modal state
+  // Add / Edit menu modal state
   const [showAddMenu, setShowAddMenu] = useState(false);
+  const [editingMenuId, setEditingMenuId] = useState<number | null>(null);
   const [mName, setMName] = useState("");
   const [mNameEn, setMNameEn] = useState("");
   const [mDesc, setMDesc] = useState("");
@@ -149,6 +153,15 @@ export default function AdminPage() {
   const [mCat, setMCat] = useState("1");
   const [mStation, setMStation] = useState<"bar" | "kitchen">("bar");
   const [mImage, setMImage] = useState(IMAGE_PRESETS[0].url);
+  const [uploadingMenuImg, setUploadingMenuImg] = useState(false);
+  const [mOptionPreset, setMOptionPreset] = useState<
+    "none" | "drink" | "food" | "custom"
+  >("drink");
+  const [mCustomGroupName, setMCustomGroupName] = useState("ตัวเลือกเพิ่มเติม");
+  const [mCustomChoicesText, setMCustomChoicesText] = useState(
+    "ร้อน, เย็น (+10), ปั่น (+15)"
+  );
+  const [mCustomMulti, setMCustomMulti] = useState(false);
 
   // New ingredient form state
   const [iName, setIName] = useState("");
@@ -586,43 +599,176 @@ export default function AdminPage() {
     }
   };
 
-  const handleAddMenu = async (e: React.FormEvent) => {
+  const openAddMenuModal = () => {
+    setEditingMenuId(null);
+    setMName("");
+    setMNameEn("");
+    setMDesc("");
+    setMPrice("95");
+    setMCat(categories.length > 0 ? String(categories[0].id) : "1");
+    setMStation("bar");
+    setMImage(IMAGE_PRESETS[0].url);
+    setMOptionPreset("drink");
+    setMCustomGroupName("ตัวเลือกเพิ่มเติม");
+    setMCustomChoicesText("ร้อน, เย็น (+10), ปั่น (+15)");
+    setMCustomMulti(false);
+    setShowAddMenu(true);
+  };
+
+  const openEditMenuModal = (item: MenuItem) => {
+    setEditingMenuId(item.id);
+    setMName(item.name);
+    setMNameEn(item.name_en || "");
+    setMDesc(item.description || "");
+    setMPrice(String(item.price));
+    setMCat(String(item.category_id));
+    setMStation(item.station);
+    setMImage(item.image_url || IMAGE_PRESETS[0].url);
+
+    const groups = item.option_groups || [];
+    if (groups.length === 0) {
+      setMOptionPreset("none");
+    } else if (groups.some((g) => g.id === "sweetness")) {
+      setMOptionPreset("drink");
+    } else if (groups.some((g) => g.id === "spicy")) {
+      setMOptionPreset("food");
+    } else {
+      const first = groups[0];
+      setMOptionPreset("custom");
+      setMCustomGroupName(first.name || "ตัวเลือกเพิ่มเติม");
+      setMCustomMulti(Boolean(first.multi));
+      setMCustomChoicesText(
+        first.choices
+          .map((c) => (c.priceDelta > 0 ? `${c.label} (+${c.priceDelta})` : c.label))
+          .join(", ")
+      );
+    }
+    setShowAddMenu(true);
+  };
+
+  const handleMenuImageFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingMenuImg(true);
+    try {
+      const dataUrl = await compressMenuImageToDataUrl(file);
+      setMImage(dataUrl);
+      showToast("อัปโหลดรูปภาพเมนูเรียบร้อยแล้ว");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "อัปโหลดรูปเมนูไม่สำเร็จ");
+    } finally {
+      setUploadingMenuImg(false);
+      e.target.value = "";
+    }
+  };
+
+  const buildMenuOptionGroups = (): OptionGroup[] => {
+    if (mOptionPreset === "none") return [];
+    if (mOptionPreset === "drink") {
+      return [
+        {
+          id: "sweetness",
+          name: "ระดับความหวาน",
+          required: true,
+          choices: [
+            { label: "หวานปกติ 100%", priceDelta: 0 },
+            { label: "หวานน้อย 50%", priceDelta: 0 },
+            { label: "หวาน 25%", priceDelta: 0 },
+            { label: "ไม่หวาน 0%", priceDelta: 0 },
+          ],
+        },
+        {
+          id: "milk",
+          name: "เปลี่ยนชนิดนม",
+          choices: [
+            { label: "นมสดปกติ", priceDelta: 0 },
+            { label: "นมโอ๊ต (Oat Milk)", priceDelta: 25 },
+          ],
+        },
+      ];
+    }
+    if (mOptionPreset === "food") {
+      return [
+        {
+          id: "spicy",
+          name: "ระดับความเผ็ด",
+          required: true,
+          choices: [
+            { label: "เผ็ดปกติ", priceDelta: 0 },
+            { label: "เผ็ดน้อย", priceDelta: 0 },
+            { label: "เผ็ดจัดจ้าน", priceDelta: 0 },
+          ],
+        },
+        {
+          id: "topping",
+          name: "ท็อปปิ้งเพิ่มเติม",
+          multi: true,
+          choices: [
+            { label: "ไข่ดาวกรอบ", priceDelta: 15 },
+            { label: "ไข่ออนเซ็น", priceDelta: 20 },
+          ],
+        },
+      ];
+    }
+    // Custom option group parsed from comma-separated text like "ร้อน, เย็น (+10), ปั่น (+15)"
+    const choices = mCustomChoicesText
+      .split(",")
+      .map((raw) => raw.trim())
+      .filter(Boolean)
+      .map((entry) => {
+        const match = entry.match(/^(.+?)\s*\(\s*\+?\s*(\d+(?:\.\d+)?)\s*\)\s*$/);
+        if (match) {
+          return { label: match[1].trim(), priceDelta: Number(match[2]) };
+        }
+        return { label: entry, priceDelta: 0 };
+      });
+    if (choices.length === 0) return [];
+    return [
+      {
+        id: "custom-opt",
+        name: mCustomGroupName.trim() || "ตัวเลือกเพิ่มเติม",
+        required: !mCustomMulti,
+        multi: mCustomMulti,
+        choices,
+      },
+    ];
+  };
+
+  const handleSaveMenu = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch("/api/menu", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: mName,
-        name_en: mNameEn,
-        description: mDesc,
-        price: Number(mPrice),
-        category_id: Number(mCat),
-        station: mStation,
-        image_url: mImage,
-        option_groups:
-          mStation === "bar"
-            ? [
-                {
-                  id: "sweetness",
-                  name: "ระดับความหวาน",
-                  required: true,
-                  choices: [
-                    { label: "หวานปกติ 100%", priceDelta: 0 },
-                    { label: "หวานน้อย 50%", priceDelta: 0 },
-                    { label: "ไม่หวาน 0%", priceDelta: 0 },
-                  ],
-                },
-              ]
-            : [],
-      }),
-    });
+    const payload = {
+      name: mName,
+      name_en: mNameEn,
+      description: mDesc,
+      price: Number(mPrice),
+      category_id: Number(mCat),
+      station: mStation,
+      image_url: mImage || IMAGE_PRESETS[0].url,
+      option_groups: buildMenuOptionGroups(),
+    };
+    const res = editingMenuId
+      ? await fetch(`/api/menu/${editingMenuId}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        })
+      : await fetch("/api/menu", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
     if (res.ok) {
       setShowAddMenu(false);
+      setEditingMenuId(null);
       setMName("");
       setMNameEn("");
       setMDesc("");
-      showToast("เพิ่มเมนูใหม่เรียบร้อย");
+      showToast(editingMenuId ? "บันทึกการแก้ไขเมนูเรียบร้อย" : "เพิ่มเมนูใหม่เรียบร้อย");
       await loadAll();
+    } else {
+      showToast("บันทึกเมนูไม่สำเร็จ");
     }
   };
 
@@ -1454,8 +1600,9 @@ export default function AdminPage() {
             </h2>
             <button
               type="button"
+              id="open-add-menu-btn"
               className="btn btn-primary"
-              onClick={() => setShowAddMenu(true)}
+              onClick={openAddMenuModal}
             >
               <Plus size={16} />
               เพิ่มเมนูใหม่
@@ -1467,12 +1614,12 @@ export default function AdminPage() {
               <thead>
                 <tr>
                   <th>รูป</th>
-                  <th>ชื่อเมนู</th>
+                  <th>ชื่อเมนู & คำบรรยาย</th>
                   <th>หมวดหมู่</th>
                   <th>สเตชั่น</th>
                   <th>ราคา</th>
                   <th>สถานะขาย</th>
-                  <th>ลบ</th>
+                  <th>จัดการ</th>
                 </tr>
               </thead>
               <tbody>
@@ -1492,9 +1639,25 @@ export default function AdminPage() {
                     </td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{m.name}</div>
-                      <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                        {m.name_en}
-                      </div>
+                      {m.name_en && (
+                        <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                          {m.name_en}
+                        </div>
+                      )}
+                      {m.description && (
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            color: "var(--ink-secondary)",
+                            maxWidth: 280,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {m.description}
+                        </div>
+                      )}
                     </td>
                     <td>{m.category_name}</td>
                     <td>
@@ -1519,14 +1682,26 @@ export default function AdminPage() {
                       </button>
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm"
-                        onClick={() => deleteMenuItem(m.id)}
-                        aria-label="ลบเมนู"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => openEditMenuModal(m)}
+                          aria-label={`แก้ไขเมนู ${m.name}`}
+                          title="แก้ไขรูป คำบรรยาย ราคา หรือตัวเลือกเมนู"
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => deleteMenuItem(m.id)}
+                          aria-label="ลบเมนู"
+                          title="ลบเมนูนี้"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -2734,52 +2909,168 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* Add Menu Modal */}
+      {/* Add / Edit Menu Modal */}
       {showAddMenu && (
-        <div className="modal-backdrop" onClick={() => setShowAddMenu(false)}>
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            setShowAddMenu(false);
+            setEditingMenuId(null);
+          }}
+        >
           <form
             className="modal"
-            onSubmit={handleAddMenu}
+            style={{ maxWidth: 560 }}
+            onSubmit={handleSaveMenu}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-header">
-              <h2>เพิ่มเมนูอาหาร / เครื่องดื่มใหม่</h2>
+              <h2>
+                {editingMenuId
+                  ? "แก้ไขรายละเอียดเมนู"
+                  : "เพิ่มเมนูอาหาร / เครื่องดื่มใหม่"}
+              </h2>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => setShowAddMenu(false)}
+                onClick={() => {
+                  setShowAddMenu(false);
+                  setEditingMenuId(null);
+                }}
               >
                 <X size={18} />
               </button>
             </div>
             <div className="modal-body">
-              <div className="field">
-                <label>ชื่อเมนูภาษาไทย *</label>
-                <input
-                  required
-                  className="input"
-                  value={mName}
-                  onChange={(e) => setMName(e.target.value)}
-                  placeholder="เช่น คาราเมล มัคคิอาโต้"
-                />
+              {/* Menu Photo Upload & Preview */}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 14,
+                  padding: 12,
+                  borderRadius: 12,
+                  background: "#faf6f0",
+                  border: "1px solid var(--border-soft)",
+                }}
+              >
+                <div
+                  style={{
+                    width: 96,
+                    height: 76,
+                    borderRadius: 10,
+                    background: "#ffffff",
+                    border: "1px solid var(--border-strong)",
+                    overflow: "hidden",
+                    flexShrink: 0,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {mImage ? (
+                    <img
+                      src={resolveAssetUrl(mImage)}
+                      alt="ตัวอย่างรูปเมนู"
+                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                    />
+                  ) : (
+                    <ImagePlus size={24} color="var(--ink-muted)" />
+                  )}
+                </div>
+
+                <div style={{ flex: 1, display: "grid", gap: 8 }}>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                    <label
+                      htmlFor="menu-image-file-input"
+                      className="btn btn-primary btn-sm"
+                      style={{ cursor: "pointer" }}
+                    >
+                      <ImagePlus size={14} />
+                      {uploadingMenuImg ? "กำลังย่อรูป..." : "อัปโหลดรูปเมนู"}
+                    </label>
+                    <input
+                      id="menu-image-file-input"
+                      type="file"
+                      accept="image/*"
+                      onChange={handleMenuImageFileChange}
+                      style={{ display: "none" }}
+                    />
+                    <select
+                      aria-label="เลือกรูปสำเร็จรูป"
+                      className="select"
+                      style={{ width: "auto", padding: "5px 10px", fontSize: 12.5 }}
+                      value={
+                        IMAGE_PRESETS.some((p) => p.url === mImage)
+                          ? mImage
+                          : "__custom__"
+                      }
+                      onChange={(e) => {
+                        if (e.target.value !== "__custom__") {
+                          setMImage(e.target.value);
+                        }
+                      }}
+                    >
+                      <option value="__custom__">-- รูปที่อัปโหลด / กำหนดเอง --</option>
+                      {IMAGE_PRESETS.map((p) => (
+                        <option key={p.url} value={p.url}>
+                          รูปตัวอย่าง: {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <input
+                    id="menu-image-url-input"
+                    className="input"
+                    style={{ fontSize: 12, padding: "6px 10px" }}
+                    value={mImage.startsWith("data:") ? "" : mImage}
+                    onChange={(e) => setMImage(e.target.value)}
+                    placeholder={
+                      mImage.startsWith("data:")
+                        ? "อัปโหลดรูปเมนูจากเครื่องแล้ว (หรือวางลิงก์รูปใหม่ทับได้)"
+                        : "หรือวางลิงก์รูปภาพเมนู (https://...)"
+                    }
+                  />
+                </div>
               </div>
-              <div className="field">
-                <label>ชื่อเมนูภาษาอังกฤษ</label>
-                <input
-                  className="input"
-                  value={mNameEn}
-                  onChange={(e) => setMNameEn(e.target.value)}
-                  placeholder="Caramel Macchiato"
-                />
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <div className="field">
+                  <label>ชื่อเมนูภาษาไทย *</label>
+                  <input
+                    id="menu-name-input"
+                    required
+                    className="input"
+                    value={mName}
+                    onChange={(e) => setMName(e.target.value)}
+                    placeholder="เช่น คาราเมล มัคคิอาโต้"
+                  />
+                </div>
+                <div className="field">
+                  <label>ชื่อเมนูภาษาอังกฤษ</label>
+                  <input
+                    className="input"
+                    value={mNameEn}
+                    onChange={(e) => setMNameEn(e.target.value)}
+                    placeholder="Caramel Macchiato"
+                  />
+                </div>
               </div>
+
               <div className="field">
-                <label>คำอธิบายสั้นๆ</label>
-                <input
+                <label htmlFor="menu-desc-input">
+                  คำบรรยายเมนู (ใส่รายละเอียดส่วนผสม / รสชาติได้ตามต้องการ)
+                </label>
+                <textarea
+                  id="menu-desc-input"
+                  rows={2}
                   className="input"
                   value={mDesc}
                   onChange={(e) => setMDesc(e.target.value)}
+                  placeholder="เช่น เอสเพรสโซ่คั่วกลางราดซอสคาราเมลโฮมเมด หอมนุ่มละมุน เสิร์ฟพร้อมฟองนมสด..."
                 />
               </div>
+
               <div
                 style={{
                   display: "grid",
@@ -2790,6 +3081,7 @@ export default function AdminPage() {
                 <div className="field">
                   <label>ราคา (฿) *</label>
                   <input
+                    id="menu-price-input"
                     required
                     type="number"
                     className="input mono"
@@ -2825,31 +3117,102 @@ export default function AdminPage() {
                   </select>
                 </div>
               </div>
-              <div className="field">
-                <label>เลือกรูปภาพเมนู</label>
-                <select
-                  className="select"
-                  value={mImage}
-                  onChange={(e) => setMImage(e.target.value)}
-                >
-                  {IMAGE_PRESETS.map((p) => (
-                    <option key={p.url} value={p.url}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
+
+              {/* Menu Option Group Selector */}
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  background: "#fcfaf6",
+                  border: "1px dashed var(--border-strong)",
+                  display: "grid",
+                  gap: 10,
+                }}
+              >
+                <div className="field">
+                  <label htmlFor="menu-option-preset-select">
+                    ตัวเลือกปรับแต่งของเมนู (แคชเชียร์และลูกค้าสามารถพิมพ์คำบรรยายเพิ่มเติมได้ทุกเมนู)
+                  </label>
+                  <select
+                    id="menu-option-preset-select"
+                    className="select"
+                    value={mOptionPreset}
+                    onChange={(e) =>
+                      setMOptionPreset(
+                        e.target.value as "none" | "drink" | "food" | "custom"
+                      )
+                    }
+                  >
+                    <option value="none">ไม่มีปุ่มตัวเลือก (พิมพ์คำบรรยาย / หมายเหตุเองตามต้องการ)</option>
+                    <option value="drink">ชุดเครื่องดื่ม (ระดับความหวาน + เปลี่ยนชนิดนม)</option>
+                    <option value="food">ชุดอาหาร (ระดับความเผ็ด + ท็อปปิ้งเพิ่มเติม)</option>
+                    <option value="custom">กำหนดปุ่มตัวเลือกเองตามต้องการ</option>
+                  </select>
+                </div>
+
+                {mOptionPreset === "custom" && (
+                  <div style={{ display: "grid", gap: 8 }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 10, alignItems: "end" }}>
+                      <div className="field">
+                        <label>ชื่อกลุ่มตัวเลือก</label>
+                        <input
+                          className="input"
+                          value={mCustomGroupName}
+                          onChange={(e) => setMCustomGroupName(e.target.value)}
+                          placeholder="เช่น รูปแบบเสิร์ฟ / ขนาดแก้ว / ท็อปปิ้ง"
+                        />
+                      </div>
+                      <label
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                          fontSize: 12.5,
+                          paddingBottom: 9,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={mCustomMulti}
+                          onChange={(e) => setMCustomMulti(e.target.checked)}
+                        />
+                        เลือกได้หลายอย่าง
+                      </label>
+                    </div>
+                    <div className="field">
+                      <label>
+                        รายการตัวเลือก (คั่นด้วยจุลภาค , ใส่ราคาเพิ่มในวงเล็บเช่น เย็น (+10))
+                      </label>
+                      <input
+                        className="input"
+                        value={mCustomChoicesText}
+                        onChange={(e) => setMCustomChoicesText(e.target.value)}
+                        placeholder="ร้อน, เย็น (+10), ปั่น (+15)"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
             <div className="modal-footer">
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => setShowAddMenu(false)}
+                onClick={() => {
+                  setShowAddMenu(false);
+                  setEditingMenuId(null);
+                }}
               >
                 ยกเลิก
               </button>
-              <button type="submit" className="btn btn-primary">
-                บันทึกเมนูใหม่
+              <button
+                type="submit"
+                id="save-menu-submit-btn"
+                className="btn btn-primary"
+                disabled={uploadingMenuImg}
+              >
+                {editingMenuId ? "บันทึกการแก้ไขเมนู" : "บันทึกเมนูใหม่"}
               </button>
             </div>
           </form>
