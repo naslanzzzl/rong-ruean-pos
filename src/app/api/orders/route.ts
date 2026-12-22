@@ -15,11 +15,20 @@ import type { Member, SelectedOption } from "@/lib/types";
 export async function GET(request: Request) {
   try {
     const db = getDb();
+    const settings = getSettings();
     const { searchParams } = new URL(request.url);
     const scope = searchParams.get("scope") || "all";
     const tableCode = searchParams.get("tableCode");
+    const orderNosParam = searchParams.get("orderNos");
+    const orderNosList = orderNosParam
+      ? orderNosParam
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 30)
+      : [];
 
-    if (!tableCode) {
+    if (!tableCode && orderNosList.length === 0) {
       const { authorized } = await requireStaffRole(["admin", "cashier", "kitchen"]);
       if (!authorized) {
         return NextResponse.json(
@@ -39,6 +48,9 @@ export async function GET(request: Request) {
 
     if (scope === "kds") {
       clauses.push("o.status IN ('pending', 'preparing', 'ready')");
+      if ((settings.online_require_prepay ?? 1) === 1) {
+        clauses.push("NOT (o.order_type = 'online' AND o.payment_status != 'paid')");
+      }
     } else if (scope === "active") {
       clauses.push(
         "o.status != 'cancelled' AND (o.payment_status != 'paid' OR o.status IN ('pending', 'preparing', 'ready'))"
@@ -51,6 +63,12 @@ export async function GET(request: Request) {
       clauses.push("UPPER(t.code) = UPPER(?)");
       params.push(tableCode);
       clauses.push("o.status != 'cancelled'");
+    }
+
+    if (orderNosList.length > 0) {
+      const placeholders = orderNosList.map(() => "?").join(", ");
+      clauses.push(`o.order_no IN (${placeholders})`);
+      params.push(...orderNosList);
     }
 
     if (clauses.length > 0) {
@@ -109,7 +127,19 @@ export async function POST(request: Request) {
       member = getMemberByPhone(String(body.member_phone));
     }
 
-    const orderType = body.order_type === "takeaway" || !tableId ? "takeaway" : "dine_in";
+    const orderType =
+      body.order_type === "online"
+        ? "online"
+        : body.order_type === "takeaway" || !tableId
+          ? "takeaway"
+          : "dine_in";
+
+    if (orderType === "online" && (settings.online_order_enabled ?? 1) === 0) {
+      return NextResponse.json(
+        { error: "ขณะนี้ร้านปิดรับออเดอร์ออนไลน์ชั่วคราว" },
+        { status: 403 }
+      );
+    }
     const manualDiscount = Math.max(0, Number(body.discount || 0));
     const applyVat = body.apply_vat !== false;
     const applyService = body.apply_service_charge === true || settings.service_charge_rate > 0;

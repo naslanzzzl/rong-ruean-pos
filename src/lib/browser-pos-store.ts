@@ -913,13 +913,24 @@ export function handleBrowserStoreRequest(
         list = list.filter(
           (o) => o.table_code?.toUpperCase() === query.tableCode.toUpperCase()
         );
+      } else if (query.orderNos) {
+        const wanted = new Set(
+          String(query.orderNos)
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        );
+        list = list.filter((o) => wanted.has(o.order_no));
       } else if (query.scope === "unpaid") {
         list = list.filter(
           (o) => o.payment_status !== "paid" && o.status !== "cancelled"
         );
       } else if (query.scope === "kds") {
-        list = list.filter((o) =>
-          ["pending", "preparing", "ready"].includes(o.status)
+        const requirePrepay = (state.settings.online_require_prepay ?? 1) === 1;
+        list = list.filter(
+          (o) =>
+            ["pending", "preparing", "ready"].includes(o.status) &&
+            !(requirePrepay && o.order_type === "online" && o.payment_status !== "paid")
         );
       }
       return { status: 200, data: { orders: list } };
@@ -931,10 +942,21 @@ export function handleBrowserStoreRequest(
       if (rawItems.length === 0) {
         return { status: 400, data: { error: "กรุณาเลือกรายการอาหาร" } };
       }
+      const orderType =
+        body.order_type === "online"
+          ? "online"
+          : body.order_type === "takeaway"
+            ? "takeaway"
+            : "dine_in";
+      if (orderType === "online" && (state.settings.online_order_enabled ?? 1) === 0) {
+        return {
+          status: 403,
+          data: { error: "ขณะนี้ร้านปิดรับออเดอร์ออนไลน์ชั่วคราว" },
+        };
+      }
       const id = state.orders.reduce((m, o) => Math.max(m, o.id), 0) + 1;
       const now = bkkTimestamp();
       const orderNo = `RR-${now.slice(2, 10).replace(/-/g, "")}-${String(id).padStart(3, "0")}`;
-      const orderType = body.order_type === "takeaway" ? "takeaway" : "dine_in";
       const tbl = state.tables.find(
         (t) =>
           (body.table_id && t.id === Number(body.table_id)) ||

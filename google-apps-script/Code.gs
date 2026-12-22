@@ -434,6 +434,8 @@ function readSettingsMap() {
     printer_auto_cut: Number(raw.printer_auto_cut !== undefined ? raw.printer_auto_cut : 1),
     printer_cash_drawer: Number(raw.printer_cash_drawer !== undefined ? raw.printer_cash_drawer : 1),
     table_zones: String(raw.table_zones || '["ในร้าน","ระเบียงสวน","เคาน์เตอร์บาร์","ห้องส่วนตัว"]'),
+    online_order_enabled: Number(raw.online_order_enabled !== undefined ? raw.online_order_enabled : 1),
+    online_require_prepay: Number(raw.online_require_prepay !== undefined ? raw.online_require_prepay : 1),
   };
 }
 
@@ -660,6 +662,8 @@ function dispatchRoute(method, route, query, body, session) {
         printer_port: body.printer_port !== undefined ? Number(body.printer_port) : settings.printer_port,
         printer_auto_cut: body.printer_auto_cut !== undefined ? (body.printer_auto_cut ? 1 : 0) : settings.printer_auto_cut,
         printer_cash_drawer: body.printer_cash_drawer !== undefined ? (body.printer_cash_drawer ? 1 : 0) : settings.printer_cash_drawer,
+        online_order_enabled: body.online_order_enabled !== undefined ? (body.online_order_enabled ? 1 : 0) : settings.online_order_enabled,
+        online_require_prepay: body.online_require_prepay !== undefined ? (body.online_require_prepay ? 1 : 0) : settings.online_require_prepay,
       });
       return { settings: updated };
     }
@@ -1195,11 +1199,18 @@ function dispatchRoute(method, route, query, body, session) {
       if (query.tableCode) {
         const tc = String(query.tableCode).toUpperCase();
         list = list.filter(function (o) { return String(o.table_code || "").toUpperCase() === tc; });
+      } else if (query.orderNos) {
+        const wanted = String(query.orderNos).split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+        list = list.filter(function (o) { return wanted.indexOf(o.order_no) !== -1; });
       } else if (query.scope === "unpaid") {
         list = list.filter(function (o) { return o.payment_status !== "paid" && o.status !== "cancelled"; });
       } else if (query.scope === "kds") {
+        const requirePrepay = Number(settings.online_require_prepay !== undefined ? settings.online_require_prepay : 1) === 1;
         list = list.filter(function (o) {
-          return o.status === "pending" || o.status === "preparing" || o.status === "ready";
+          const isActive = o.status === "pending" || o.status === "preparing" || o.status === "ready";
+          if (!isActive) return false;
+          if (requirePrepay && o.order_type === "online" && o.payment_status !== "paid") return false;
+          return true;
         });
       }
       return { orders: list };
@@ -1208,9 +1219,13 @@ function dispatchRoute(method, route, query, body, session) {
       const rawItems = Array.isArray(body.items) ? body.items : [];
       if (rawItems.length === 0) return { __status: 400, error: "กรุณาเลือกรายการอาหารอย่างน้อย 1 รายการ" };
 
+      const orderType = body.order_type === "online" ? "online" : (body.order_type === "takeaway" ? "takeaway" : "dine_in");
+      if (orderType === "online" && Number(settings.online_order_enabled !== undefined ? settings.online_order_enabled : 1) === 0) {
+        return { __status: 403, error: "ขณะนี้ร้านปิดรับออเดอร์ออนไลน์ชั่วคราว" };
+      }
+
       const id = nextId(SHEET_NAMES.ORDERS);
       const orderNo = "RR-" + Utilities.formatDate(new Date(), "Asia/Bangkok", "yyMMdd") + "-" + ("000" + id).slice(-3);
-      const orderType = body.order_type === "takeaway" ? "takeaway" : "dine_in";
       let tableId = body.table_id ? Number(body.table_id) : null;
       let tableCode = body.table_code ? String(body.table_code).toUpperCase() : null;
       let tableName = null;
@@ -1565,13 +1580,16 @@ function dispatchRoute(method, route, query, body, session) {
       const ordRow = readRows(SHEET_NAMES.ORDERS).find(function (o) {
         return Number(o.id) === orderId;
       });
+      const isOnlineOrder = ordRow && String(ordRow.order_type || "") === "online";
       const tableCode = ordRow ? String(ordRow.table_code || "").toUpperCase() : "";
       const tblRow = tableCode
         ? readRows(SHEET_NAMES.TABLES).find(function (t) {
             return String(t.code || "").toUpperCase() === tableCode;
           })
         : null;
-      const allowed = tblRow && (Number(tblRow.allow_promptpay || 0) === 1 || tblRow.allow_promptpay === true);
+      const allowed =
+        isOnlineOrder ||
+        (tblRow && (Number(tblRow.allow_promptpay || 0) === 1 || tblRow.allow_promptpay === true));
       if (!allowed) {
         return { __status: 403, error: "โต๊ะนี้ปิดรับชำระเงินพร้อมเพย์ฝั่งลูกค้า กรุณาชำระเงินที่เคาน์เตอร์" };
       }

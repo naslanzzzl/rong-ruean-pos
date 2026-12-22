@@ -1701,9 +1701,11 @@ export default function AdminPage() {
                               <div style={{ fontWeight: 600, fontSize: 13 }}>
                                 {ord.table_code
                                   ? `โต๊ะ ${ord.table_code}`
-                                  : ord.order_type === "takeaway"
-                                    ? "สั่งกลับบ้าน"
-                                    : "หน้าร้าน"}
+                                  : ord.order_type === "online"
+                                    ? "ออเดอร์ออนไลน์"
+                                    : ord.order_type === "takeaway"
+                                      ? "สั่งกลับบ้าน"
+                                      : "หน้าร้าน"}
                               </div>
                               {(ord.member_name || ord.customer_name) && (
                                 <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
@@ -3131,6 +3133,126 @@ export default function AdminPage() {
                   />
                 </div>
               )}
+            </div>
+
+            {/* Online Ordering (Pay-First) Settings Card */}
+            <div
+              className="card card-pad"
+              id="admin-online-order-settings-card"
+              style={{ display: "flex", flexDirection: "column", gap: 14 }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <QrCode size={18} color="var(--promptpay-navy)" />
+                <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+                  ตั้งค่ารับออเดอร์ออนไลน์ (สั่งล่วงหน้า / เดลิเวอรี)
+                </h2>
+              </div>
+
+              <div style={{ display: "grid", gap: 10, fontSize: 13.5 }}>
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    id="online-order-enabled-checkbox"
+                    type="checkbox"
+                    checked={(settings.online_order_enabled ?? 1) === 1}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        online_order_enabled: e.target.checked ? 1 : 0,
+                      })
+                    }
+                  />
+                  <span>
+                    <strong>เปิดรับออเดอร์ออนไลน์</strong> (สามารถปิดชั่วคราวได้เวลาร้านยุ่งหรือนอกเวลาทำการ)
+                  </span>
+                </label>
+
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    id="online-require-prepay-checkbox"
+                    type="checkbox"
+                    checked={(settings.online_require_prepay ?? 1) === 1}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        online_require_prepay: e.target.checked ? 1 : 0,
+                      })
+                    }
+                  />
+                  <span>
+                    <strong>บังคับชำระเงินผ่านพร้อมเพย์ก่อนส่งเข้าครัว</strong> (ลูกค้าต้องโอนเงินและแนบสลิปให้ผ่านก่อน ออเดอร์ถึงจะเด้งเข้าจอครัว KDS)
+                  </span>
+                </label>
+              </div>
+
+              {(() => {
+                const origin =
+                  typeof window !== "undefined" ? window.location.origin : "";
+                const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
+                const gasUrl = gasUrlDraft.trim();
+                const qs = new URLSearchParams({ mode: "online" });
+                if (gasUrl) qs.set("gas", gasUrl);
+                const onlineUrl = `${origin}${basePath}/order/?${qs.toString()}`;
+                return (
+                  <div
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      background: "var(--bg-soft)",
+                      border: "1px solid var(--border-soft)",
+                      display: "grid",
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                      ลิงก์หน้าร้านสั่งอาหารออนไลน์ (นำไปวางใน LINE OA / Facebook / IG)
+                    </div>
+                    <input
+                      readOnly
+                      className="input mono"
+                      style={{ fontSize: 12 }}
+                      value={onlineUrl}
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={async () => {
+                          if (typeof navigator !== "undefined" && navigator.clipboard) {
+                            await navigator.clipboard.writeText(onlineUrl);
+                            showToast("คัดลอกลิงก์หน้าร้านออนไลน์แล้ว");
+                          }
+                        }}
+                      >
+                        <Copy size={14} />
+                        คัดลอกลิงก์หน้าร้านออนไลน์
+                      </button>
+                      <a
+                        href={onlineUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-promptpay btn-sm"
+                      >
+                        เปิดทดสอบหน้าร้านออนไลน์
+                      </a>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             <div

@@ -310,6 +310,8 @@ function runMigrations(db: DatabaseSync) {
     "table_zones",
     `TEXT NOT NULL DEFAULT '["ในร้าน","ระเบียงสวน","เคาน์เตอร์บาร์","ห้องส่วนตัว"]'`
   );
+  ensureColumn(db, "settings", "online_order_enabled", "INTEGER NOT NULL DEFAULT 1");
+  ensureColumn(db, "settings", "online_require_prepay", "INTEGER NOT NULL DEFAULT 1");
 
   // Dining tables new columns
   ensureColumn(db, "dining_tables", "allow_promptpay", "INTEGER NOT NULL DEFAULT 0");

@@ -35,10 +35,32 @@ interface CartLine {
   unitPrice: number;
 }
 
+const ONLINE_ORDERS_KEY = "rr_online_order_nos_v1";
+
+function readSavedOnlineOrderNos(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(ONLINE_ORDERS_KEY);
+    const arr = JSON.parse(raw || "[]");
+    return Array.isArray(arr) ? arr.map(String).filter(Boolean).slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveOnlineOrderNo(orderNo: string) {
+  if (typeof window === "undefined" || !orderNo) return;
+  const cur = readSavedOnlineOrderNos();
+  const next = [orderNo, ...cur.filter((x) => x !== orderNo)].slice(0, 20);
+  window.localStorage.setItem(ONLINE_ORDERS_KEY, JSON.stringify(next));
+}
+
 function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) {
   const params = useParams();
   const searchParams = useSearchParams();
+  const modeParam = searchParams.get("mode");
   const tableFromQuery = searchParams.get("table");
+  const isOnlineMode = modeParam === "online";
   const tableCode = String(
     tableCodeProp || tableFromQuery || params?.tableCode || "T01"
   ).toUpperCase();
@@ -55,6 +77,14 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
   const [cart, setCart] = useState<CartLine[]>([]);
   const [showCartSheet, setShowCartSheet] = useState(false);
 
+  // Online order customer details
+  const [onlineName, setOnlineName] = useState("");
+  const [onlinePhone, setOnlinePhone] = useState("");
+  const [onlineFulfillment, setOnlineFulfillment] = useState<"pickup" | "delivery">("pickup");
+  const [onlineAddress, setOnlineAddress] = useState("");
+  const [onlineNote, setOnlineNote] = useState("");
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+
   const [customizing, setCustomizing] = useState<MenuItem | null>(null);
   const [draftOptions, setDraftOptions] = useState<
     Record<string, SelectedOption[]>
@@ -65,7 +95,31 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
   const [submitting, setSubmitting] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
 
+  const onlineOrderEnabled = (settings?.online_order_enabled ?? 1) === 1;
+  const onlineRequirePrepay = (settings?.online_require_prepay ?? 1) === 1;
+
   const loadAll = useCallback(async () => {
+    if (isOnlineMode) {
+      const savedNos = readSavedOnlineOrderNos();
+      const [sRes, mRes, oRes] = await Promise.all([
+        fetch("/api/settings"),
+        fetch("/api/menu"),
+        savedNos.length > 0
+          ? fetch(`/api/orders?orderNos=${encodeURIComponent(savedNos.join(","))}`)
+          : Promise.resolve(null),
+      ]);
+      const [sData, mData, oData] = await Promise.all([
+        sRes.json(),
+        mRes.json(),
+        oRes ? oRes.json() : Promise.resolve({ orders: [] }),
+      ]);
+      if (sData.settings) setSettings(sData.settings);
+      if (mData.categories) setCategories(mData.categories);
+      if (mData.items) setMenuItems(mData.items);
+      if (oData.orders) setTableOrders(oData.orders);
+      return;
+    }
+
     const [sRes, tRes, mRes, oRes] = await Promise.all([
       fetch("/api/settings"),
       fetch(`/api/tables?code=${encodeURIComponent(tableCode)}`),
@@ -83,7 +137,7 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
     if (mData.categories) setCategories(mData.categories);
     if (mData.items) setMenuItems(mData.items);
     if (oData.orders) setTableOrders(oData.orders);
-  }, [tableCode]);
+  }, [isOnlineMode, tableCode]);
 
   useEffect(() => {
     loadAll();
@@ -152,30 +206,96 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
 
   const placeOrder = async () => {
     if (cart.length === 0) return;
+    setOnlineError(null);
+
+    if (isOnlineMode) {
+      if (!onlineOrderEnabled) {
+        setOnlineError("ขณะนี้ร้านปิดรับออเดอร์ออนไลน์ชั่วคราว");
+        return;
+      }
+      if (!onlineName.trim() || !onlinePhone.trim()) {
+        setOnlineError("กรุณากรอกชื่อและเบอร์โทรติดต่อก่อนชำระเงิน");
+        return;
+      }
+      if (onlineFulfillment === "delivery" && !onlineAddress.trim()) {
+        setOnlineError("กรุณากรอกที่อยู่จัดส่งให้ครบถ้วน");
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
+      const fulfillmentSummary =
+        onlineFulfillment === "delivery"
+          ? `จัดส่ง: ${onlineAddress.trim()}`
+          : "รับเองที่ร้าน";
+      const composedOnlineNote = [
+        `[ออนไลน์ • ${fulfillmentSummary}]`,
+        `โทร: ${onlinePhone.trim()}`,
+        onlineNote.trim() ? `หมายเหตุ: ${onlineNote.trim()}` : "",
+      ]
+        .filter(Boolean)
+        .join(" | ");
+
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          order_type: "dine_in",
-          table_code: tableCode,
-          customer_name: `ลูกค้า QR โต๊ะ ${tableCode}`,
-          items: cart.map((l) => ({
-            menu_item_id: l.menuItem.id,
-            item_name: l.menuItem.name,
-            station: l.menuItem.station,
-            quantity: l.quantity,
-            unit_price: l.menuItem.price,
-            options: l.options,
-            note: l.note,
-          })),
-        }),
+        body: JSON.stringify(
+          isOnlineMode
+            ? {
+                order_type: "online",
+                customer_name: `${onlineName.trim()} (ออนไลน์)`,
+                member_phone: onlinePhone.trim(),
+                note: composedOnlineNote,
+                items: cart.map((l) => ({
+                  menu_item_id: l.menuItem.id,
+                  item_name: l.menuItem.name,
+                  station: l.menuItem.station,
+                  quantity: l.quantity,
+                  unit_price: l.menuItem.price,
+                  options: l.options,
+                  note: l.note,
+                })),
+              }
+            : {
+                order_type: "dine_in",
+                table_code: tableCode,
+                customer_name: `ลูกค้า QR โต๊ะ ${tableCode}`,
+                items: cart.map((l) => ({
+                  menu_item_id: l.menuItem.id,
+                  item_name: l.menuItem.name,
+                  station: l.menuItem.station,
+                  quantity: l.quantity,
+                  unit_price: l.menuItem.price,
+                  options: l.options,
+                  note: l.note,
+                })),
+              }
+        ),
       });
-      if (res.ok) {
-        setCart([]);
-        setShowCartSheet(false);
-        setActiveTab("orders");
+      const data = await res.json();
+      if (!res.ok) {
+        setOnlineError(data.error || "ไม่สามารถสร้างออเดอร์ได้");
+        return;
+      }
+
+      setCart([]);
+      setShowCartSheet(false);
+      setActiveTab("orders");
+
+      if (isOnlineMode && data.order) {
+        saveOnlineOrderNo(data.order.order_no);
+        if (onlineRequirePrepay) {
+          setPayingOrder(data.order);
+          setBannerMsg(
+            "สร้างรายการแล้ว กรุณาชำระเงินผ่านพร้อมเพย์เพื่อยืนยันออเดอร์เข้าครัว"
+          );
+        } else {
+          setBannerMsg("ส่งออเดอร์ออนไลน์เข้าครัวแล้ว!");
+        }
+        setTimeout(() => setBannerMsg(null), 6000);
+        await loadAll();
+      } else {
         setBannerMsg("ส่งออเดอร์เข้าครัวและบาร์น้ำแล้ว! รอเสิร์ฟสักครู่");
         setTimeout(() => setBannerMsg(null), 4000);
         await loadAll();
@@ -243,8 +363,9 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
                 {settings?.shop_name || "โรงเรือน"}
               </h1>
               <div style={{ fontSize: 12, opacity: 0.85 }}>
-                {settings?.shop_subtitle ||
-                  "สแกนสั่งอาหารและเครื่องดื่มจากโต๊ะ"}
+                {isOnlineMode
+                  ? "สั่งอาหารและเครื่องดื่มออนไลน์"
+                  : settings?.shop_subtitle || "สแกนสั่งอาหารและเครื่องดื่มจากโต๊ะ"}
               </div>
             </div>
           </div>
@@ -253,14 +374,14 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
             style={{
               padding: "5px 12px",
               borderRadius: 999,
-              background: "var(--accent)",
+              background: isOnlineMode ? "#113566" : "var(--accent)",
               color: "#fff",
               fontWeight: 700,
               fontSize: 13,
               flexShrink: 0,
             }}
           >
-            โต๊ะ {tableCode}
+            {isOnlineMode ? "สั่งออนไลน์" : `โต๊ะ ${tableCode}`}
           </span>
         </div>
 
@@ -324,12 +445,53 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
             style={activeTab !== "orders" ? { color: "#e8ddd1" } : undefined}
             onClick={() => setActiveTab("orders")}
           >
-            สถานะออเดอร์ ({unpaidOrders.length})
+            {isOnlineMode ? "ออเดอร์ของฉัน" : "สถานะออเดอร์"} ({unpaidOrders.length})
           </button>
         </div>
       </header>
 
       <div style={{ padding: 14 }}>
+        {isOnlineMode && onlineRequirePrepay && onlineOrderEnabled && (
+          <div
+            className="card"
+            style={{
+              padding: "10px 12px",
+              marginBottom: 12,
+              background: "rgba(17, 53, 102, 0.08)",
+              borderColor: "rgba(17, 53, 102, 0.25)",
+              fontSize: 12.5,
+              color: "#113566",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <QrCode size={16} style={{ flexShrink: 0 }} />
+            <span>
+              <strong>โหมดออเดอร์ออนไลน์:</strong> กรุณาชำระเงินผ่าน PromptPay และแนบสลิปให้เรียบร้อยก่อน ออเดอร์จึงจะส่งเข้าครัว
+            </span>
+          </div>
+        )}
+
+        {isOnlineMode && settings && !onlineOrderEnabled && (
+          <div
+            className="card card-pad"
+            style={{
+              textAlign: "center",
+              marginBottom: 14,
+              borderColor: "var(--crimson)",
+              background: "rgba(181, 56, 42, 0.06)",
+            }}
+          >
+            <div style={{ fontWeight: 700, fontSize: 15, color: "var(--crimson)", marginBottom: 4 }}>
+              ขณะนี้ร้านปิดรับออเดอร์ออนไลน์ชั่วคราว
+            </div>
+            <div style={{ fontSize: 12.5, color: "var(--ink-secondary)" }}>
+              {settings.opening_hours || "กรุณาลองใหม่อีกครั้งในเวลาทำการ หรือติดต่อทางร้านโดยตรง"}
+            </div>
+          </div>
+        )}
+
         {bannerMsg && (
           <div className="slip-result ok" style={{ marginBottom: 14 }}>
             <div
@@ -552,14 +714,16 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
                     </div>
 
                     {ord.payment_status !== "paid" ? (
-                      tableInfo?.allow_promptpay ? (
+                      isOnlineMode || tableInfo?.allow_promptpay ? (
                         <button
                           type="button"
                           className="btn btn-promptpay btn-sm"
                           onClick={() => setPayingOrder(ord)}
                         >
                           <QrCode size={14} />
-                          ชำระเงินพร้อมเพย์
+                          {ord.payment_status === "pending_verification"
+                            ? "ดูสถานะ / แนบสลิปใหม่"
+                            : "ชำระเงินพร้อมเพย์"}
                         </button>
                       ) : (
                         <span
@@ -577,6 +741,27 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
                       </span>
                     )}
                   </div>
+                  {isOnlineMode && onlineRequirePrepay && ord.payment_status !== "paid" && (
+                    <div
+                      style={{
+                        fontSize: 12,
+                        padding: "7px 10px",
+                        borderRadius: 8,
+                        background:
+                          ord.payment_status === "pending_verification"
+                            ? "rgba(17, 53, 102, 0.08)"
+                            : "rgba(196, 127, 23, 0.12)",
+                        color:
+                          ord.payment_status === "pending_verification"
+                            ? "#113566"
+                            : "#8c5708",
+                      }}
+                    >
+                      {ord.payment_status === "pending_verification"
+                        ? "ส่งสลิปแล้ว — รอทางร้านตรวจสอบสลิปก่อนเริ่มปรุงออเดอร์ครับ"
+                        : "ยังไม่ส่งเข้าครัว — กรุณากดปุ่ม 'ชำระเงินพร้อมเพย์' และแนบสลิปเพื่อยืนยันออเดอร์"}
+                    </div>
+                  )}
                 </div>
               ))
             )}
@@ -741,7 +926,11 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
         <div className="modal-backdrop" onClick={() => setShowCartSheet(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>ยืนยันรายการสั่ง โต๊ะ {tableCode}</h2>
+              <h2>
+                {isOnlineMode
+                  ? "ยืนยันออเดอร์ออนไลน์ & ชำระเงิน"
+                  : `ยืนยันรายการสั่ง โต๊ะ ${tableCode}`}
+              </h2>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
@@ -750,7 +939,7 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
                 <X size={18} />
               </button>
             </div>
-            <div className="modal-body">
+            <div className="modal-body" style={{ gap: 12 }}>
               {cart.map((l) => (
                 <div
                   key={l.key}
@@ -808,18 +997,113 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
                   </div>
                 </div>
               ))}
+
+              {isOnlineMode && (
+                <div
+                  style={{
+                    display: "grid",
+                    gap: 10,
+                    paddingTop: 6,
+                    borderTop: "1px solid var(--border-soft)",
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>
+                    ข้อมูลผู้สั่ง & วิธีรับสินค้า
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    <div className="field">
+                      <label htmlFor="online-name">ชื่อผู้สั่ง *</label>
+                      <input
+                        id="online-name"
+                        className="input"
+                        value={onlineName}
+                        onChange={(e) => setOnlineName(e.target.value)}
+                        placeholder="เช่น คุณเมย์"
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="online-phone">เบอร์โทร *</label>
+                      <input
+                        id="online-phone"
+                        className="input mono"
+                        value={onlinePhone}
+                        onChange={(e) => setOnlinePhone(e.target.value)}
+                        placeholder="08x-xxx-xxxx"
+                      />
+                    </div>
+                  </div>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={onlineFulfillment === "pickup" ? "active" : ""}
+                      onClick={() => setOnlineFulfillment("pickup")}
+                    >
+                      มารับเองที่ร้าน (Pickup)
+                    </button>
+                    <button
+                      type="button"
+                      className={onlineFulfillment === "delivery" ? "active" : ""}
+                      onClick={() => setOnlineFulfillment("delivery")}
+                    >
+                      จัดส่ง (Delivery)
+                    </button>
+                  </div>
+                  {onlineFulfillment === "delivery" && (
+                    <div className="field">
+                      <label htmlFor="online-address">ที่อยู่จัดส่ง / จุดสังเกต *</label>
+                      <textarea
+                        id="online-address"
+                        className="input"
+                        rows={2}
+                        value={onlineAddress}
+                        onChange={(e) => setOnlineAddress(e.target.value)}
+                        placeholder="บ้านเลขที่ ซอย อาคาร หรือลิงก์ Google Maps..."
+                      />
+                    </div>
+                  )}
+                  <div className="field">
+                    <label htmlFor="online-note">หมายเหตุเพิ่มเติม (ถ้ามี)</label>
+                    <input
+                      id="online-note"
+                      className="input"
+                      value={onlineNote}
+                      onChange={(e) => setOnlineNote(e.target.value)}
+                      placeholder="เช่น แยกน้ำแข็ง, รับช้อนส้อม, มารับเวลา 12:30..."
+                    />
+                  </div>
+                  {onlineError && (
+                    <div
+                      style={{
+                        color: "var(--crimson)",
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                      }}
+                    >
+                      {onlineError}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
             <div className="modal-footer">
               <button
                 type="button"
-                className="btn btn-primary btn-lg btn-block"
-                disabled={submitting}
+                className={`btn ${
+                  isOnlineMode && onlineRequirePrepay ? "btn-promptpay" : "btn-primary"
+                } btn-lg btn-block`}
+                disabled={submitting || (isOnlineMode && !onlineOrderEnabled)}
                 onClick={placeOrder}
               >
-                <Sparkles size={16} />
+                {isOnlineMode && onlineRequirePrepay ? (
+                  <QrCode size={16} />
+                ) : (
+                  <Sparkles size={16} />
+                )}
                 {submitting
-                  ? "กำลังส่งออเดอร์..."
-                  : `ส่งออเดอร์เข้าครัว (฿${cartTotal.toLocaleString("th-TH")})`}
+                  ? "กำลังสร้างรายการ..."
+                  : isOnlineMode && onlineRequirePrepay
+                    ? `ชำระเงินพร้อมเพย์ก่อนสั่ง (฿${cartTotal.toLocaleString("th-TH")})`
+                    : `ส่งออเดอร์เข้าครัว (฿${cartTotal.toLocaleString("th-TH")})`}
               </button>
             </div>
           </div>

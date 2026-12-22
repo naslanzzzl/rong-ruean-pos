@@ -65,13 +65,18 @@ export default function KdsPage() {
   );
 
   const visibleOrders = useMemo(() => {
-    const active = orders.filter((ord) =>
-      ["pending", "preparing", "ready"].includes(ord.status)
-    );
+    const requirePrepay = (settings?.online_require_prepay ?? 1) === 1;
+    const active = orders.filter((ord) => {
+      if (!["pending", "preparing", "ready"].includes(ord.status)) return false;
+      if (requirePrepay && ord.order_type === "online" && ord.payment_status !== "paid") {
+        return false;
+      }
+      return true;
+    });
     return filterByStation(active).sort((a, b) =>
       a.created_at.localeCompare(b.created_at)
     );
-  }, [orders, filterByStation]);
+  }, [orders, filterByStation, settings?.online_require_prepay]);
 
   const historyOrders = useMemo(() => {
     const past = orders.filter((ord) =>

@@ -1,7 +1,7 @@
 export type StationType = "bar" | "kitchen";
 export type PromptPayType = "phone" | "national_id" | "ewallet";
 export type SlipProvider = "mock" | "slipok" | "easyslip";
-export type OrderType = "dine_in" | "takeaway";
+export type OrderType = "dine_in" | "takeaway" | "online";
 export type OrderStatus =
   | "pending"
   | "preparing"
@@ -70,6 +70,8 @@ export interface ShopSettings {
   printer_auto_cut: number;
   printer_cash_drawer: number;
   table_zones?: string[];
+  online_order_enabled?: number;
+  online_require_prepay?: number;
 }
 
 export interface Member {

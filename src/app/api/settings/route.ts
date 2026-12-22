@@ -76,7 +76,9 @@ export async function PUT(request: Request) {
         printer_ip = ?,
         printer_port = ?,
         printer_auto_cut = ?,
-        printer_cash_drawer = ?
+        printer_cash_drawer = ?,
+        online_order_enabled = ?,
+        online_require_prepay = ?
       WHERE id = 1
     `).run(
       body.shop_name ?? current.shop_name,
@@ -118,7 +120,17 @@ export async function PUT(request: Request) {
         ? body.printer_cash_drawer
           ? 1
           : 0
-        : current.printer_cash_drawer
+        : current.printer_cash_drawer,
+      body.online_order_enabled !== undefined
+        ? body.online_order_enabled
+          ? 1
+          : 0
+        : (current.online_order_enabled ?? 1),
+      body.online_require_prepay !== undefined
+        ? body.online_require_prepay
+          ? 1
+          : 0
+        : (current.online_require_prepay ?? 1)
     );
 
     return NextResponse.json({ settings: getSettings() });

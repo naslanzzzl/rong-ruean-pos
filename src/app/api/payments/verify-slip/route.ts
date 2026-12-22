@@ -35,15 +35,15 @@ export async function POST(request: Request) {
     }
 
     if (!authorized) {
-      // Allow customer self-service PromptPay only if the table explicitly enables allow_promptpay
-      let tableAllowsPromptpay = false;
-      if (currentOrder.table_id) {
+      // Allow customer self-service PromptPay for online orders OR tables with allow_promptpay
+      let allowed = currentOrder.order_type === "online";
+      if (!allowed && currentOrder.table_id) {
         const tbl = db
           .prepare("SELECT allow_promptpay FROM dining_tables WHERE id = ?")
           .get(currentOrder.table_id) as { allow_promptpay?: number } | undefined;
-        tableAllowsPromptpay = Boolean(tbl?.allow_promptpay);
+        allowed = Boolean(tbl?.allow_promptpay);
       }
-      if (!tableAllowsPromptpay) {
+      if (!allowed) {
         return NextResponse.json(
           { error: "โต๊ะนี้ปิดรับชำระเงินพร้อมเพย์ฝั่งลูกค้า กรุณาชำระเงินที่เคาน์เตอร์" },
           { status: 403 }
