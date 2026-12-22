@@ -18,7 +18,9 @@ import {
   Plus,
   Printer,
   QrCode,
+  Receipt,
   Save,
+  Search,
   Settings,
   ShieldCheck,
   Trash2,
@@ -27,6 +29,7 @@ import {
   X,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import ReceiptModal from "@/components/ReceiptModal";
 import {
   compressLogoFileToDataUrl,
   compressMenuImageToDataUrl,
@@ -47,6 +50,7 @@ import type {
   Member,
   MenuItem,
   OptionGroup,
+  Order,
   PaymentRecord,
   PointTransaction,
   ShopSettings,
@@ -111,6 +115,14 @@ export default function AdminPage() {
   >("reports");
 
   const [report, setReport] = useState<ReportPayload | null>(null);
+  const [orderHistory, setOrderHistory] = useState<Order[]>([]);
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<
+    "all" | "paid" | "unpaid" | "cancelled"
+  >("all");
+  const [viewingReceiptOrder, setViewingReceiptOrder] = useState<Order | null>(
+    null
+  );
   const [members, setMembers] = useState<Member[]>([]);
   const [pointHistory, setPointHistory] = useState<PointTransaction[]>([]);
   const [staffUsers, setStaffUsers] = useState<StaffUser[]>([]);
@@ -199,23 +211,27 @@ export default function AdminPage() {
       return;
     }
 
-    const [rRes, memRes, stRes, mRes, iRes, sRes] = await Promise.all([
+    const [rRes, oRes, memRes, stRes, mRes, iRes, sRes] = await Promise.all([
       fetch("/api/reports"),
+      fetch("/api/orders"),
       fetch("/api/members?history=1"),
       fetch("/api/staff"),
       fetch("/api/menu?all=1"),
       fetch("/api/inventory"),
       fetch("/api/settings"),
     ]);
-    const [rData, memData, stData, mData, iData, sData] = await Promise.all([
-      rRes.json(),
-      memRes.json(),
-      stRes.json(),
-      mRes.json(),
-      iRes.json(),
-      sRes.json(),
-    ]);
+    const [rData, oData, memData, stData, mData, iData, sData] =
+      await Promise.all([
+        rRes.json(),
+        oRes.json(),
+        memRes.json(),
+        stRes.json(),
+        mRes.json(),
+        iRes.json(),
+        sRes.json(),
+      ]);
     if (rData.today) setReport(rData);
+    if (oData.orders) setOrderHistory(oData.orders);
     if (memData.members) setMembers(memData.members);
     if (memData.transactions) setPointHistory(memData.transactions);
     if (stData.staff) setStaffUsers(stData.staff);
@@ -1503,6 +1519,333 @@ export default function AdminPage() {
               </table>
             </div>
           </div>
+
+          {/* Order History with full itemized menu details */}
+          {(() => {
+            const q = historyQuery.trim().toLowerCase();
+            const filteredOrders = orderHistory.filter((ord) => {
+              if (historyStatusFilter === "paid" && ord.payment_status !== "paid") {
+                return false;
+              }
+              if (
+                historyStatusFilter === "unpaid" &&
+                (ord.payment_status === "paid" || ord.status === "cancelled")
+              ) {
+                return false;
+              }
+              if (historyStatusFilter === "cancelled" && ord.status !== "cancelled") {
+                return false;
+              }
+              const dayStr = (ord.created_at || "").slice(0, 10);
+              if (exportFrom && dayStr && dayStr < exportFrom) return false;
+              if (exportTo && dayStr && dayStr > exportTo) return false;
+              if (!q) return true;
+              const matchOrder =
+                ord.order_no.toLowerCase().includes(q) ||
+                (ord.table_code || "").toLowerCase().includes(q) ||
+                (ord.customer_name || "").toLowerCase().includes(q) ||
+                (ord.member_name || "").toLowerCase().includes(q) ||
+                (ord.member_phone || "").toLowerCase().includes(q) ||
+                (ord.note || "").toLowerCase().includes(q);
+              const matchItem = (ord.items || []).some(
+                (it) =>
+                  it.item_name.toLowerCase().includes(q) ||
+                  (it.options_summary || "").toLowerCase().includes(q) ||
+                  (it.note || "").toLowerCase().includes(q)
+              );
+              return matchOrder || matchItem;
+            });
+
+            const filteredRevenue = filteredOrders
+              .filter((o) => o.status !== "cancelled")
+              .reduce((sum, o) => sum + (o.total || 0), 0);
+
+            return (
+              <div className="card card-pad" id="report-order-history-card">
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 10,
+                    marginBottom: 14,
+                  }}
+                >
+                  <div>
+                    <h2 style={{ fontSize: 16, fontWeight: 700 }}>
+                      ประวัติบิลและรายการอาหารที่สั่งทั้งหมด
+                    </h2>
+                    <p style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                      ตรวจสอบย้อนหลังได้ว่าแต่ละบิลสั่งเมนูอะไรบ้าง ตัวเลือก/หมายเหตุอะไร
+                      {(exportFrom || exportTo) &&
+                        ` • กรองช่วงวันที่ ${exportFrom || "เริ่มต้น"} ถึง ${exportTo || "ปัจจุบัน"}`}
+                    </p>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <span className="badge badge-sand mono">
+                      {filteredOrders.length} บิล
+                    </span>
+                    <span className="badge badge-matcha mono">
+                      ยอดรวม ฿
+                      {filteredRevenue.toLocaleString("th-TH", {
+                        minimumFractionDigits: 2,
+                      })}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Filter pills + search */}
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 10,
+                    marginBottom: 14,
+                  }}
+                >
+                  <div className="pill-row">
+                    {(
+                      [
+                        { id: "all", label: `ทั้งหมด (${orderHistory.length})` },
+                        {
+                          id: "paid",
+                          label: `ชำระแล้ว (${orderHistory.filter((o) => o.payment_status === "paid").length})`,
+                        },
+                        {
+                          id: "unpaid",
+                          label: `รอชำระ (${orderHistory.filter((o) => o.payment_status !== "paid" && o.status !== "cancelled").length})`,
+                        },
+                        {
+                          id: "cancelled",
+                          label: `ยกเลิก (${orderHistory.filter((o) => o.status === "cancelled").length})`,
+                        },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        className={`pill ${historyStatusFilter === f.id ? "active" : ""}`}
+                        onClick={() => setHistoryStatusFilter(f.id)}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ position: "relative", minWidth: 260, flex: "1 1 260px", maxWidth: 380 }}>
+                    <Search
+                      size={14}
+                      style={{
+                        position: "absolute",
+                        left: 10,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        color: "var(--ink-muted)",
+                      }}
+                    />
+                    <input
+                      id="report-history-search"
+                      className="input"
+                      style={{ paddingLeft: 32, width: "100%" }}
+                      placeholder="ค้นหาเลขบิล, โต๊ะ, ชื่อลูกค้า, หรือชื่อเมนูที่สั่ง..."
+                      value={historyQuery}
+                      onChange={(e) => setHistoryQuery(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ overflowX: "auto" }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th style={{ minWidth: 130 }}>เลขที่บิล / เวลา</th>
+                        <th style={{ minWidth: 110 }}>โต๊ะ / ลูกค้า</th>
+                        <th style={{ minWidth: 280 }}>รายการอาหารที่สั่ง</th>
+                        <th style={{ minWidth: 120 }}>การชำระ / สถานะ</th>
+                        <th style={{ minWidth: 100 }}>ยอดสุทธิ</th>
+                        <th style={{ minWidth: 120 }}>จัดการ</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredOrders.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={6}
+                            style={{
+                              textAlign: "center",
+                              color: "var(--ink-muted)",
+                              padding: 28,
+                            }}
+                          >
+                            ไม่พบประวัติบิลตามเงื่อนไขที่ค้นหา
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredOrders.map((ord) => (
+                          <tr key={ord.id}>
+                            <td>
+                              <div className="mono" style={{ fontWeight: 700, fontSize: 13 }}>
+                                {ord.order_no}
+                              </div>
+                              <div
+                                className="mono"
+                                style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 2 }}
+                              >
+                                {ord.created_at}
+                              </div>
+                            </td>
+                            <td>
+                              <div style={{ fontWeight: 600, fontSize: 13 }}>
+                                {ord.table_code
+                                  ? `โต๊ะ ${ord.table_code}`
+                                  : ord.order_type === "takeaway"
+                                    ? "สั่งกลับบ้าน"
+                                    : "หน้าร้าน"}
+                              </div>
+                              {(ord.member_name || ord.customer_name) && (
+                                <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                                  {ord.member_name || ord.customer_name}
+                                </div>
+                              )}
+                            </td>
+                            <td>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                                {(ord.items || []).length === 0 ? (
+                                  <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                                    (ไม่มีรายการอาหาร)
+                                  </span>
+                                ) : (
+                                  ord.items.map((it) => (
+                                    <div
+                                      key={it.id}
+                                      style={{
+                                        display: "flex",
+                                        justifyContent: "space-between",
+                                        gap: 8,
+                                        fontSize: 12.5,
+                                        paddingBottom: 3,
+                                        borderBottom: "1px dashed var(--line)",
+                                      }}
+                                    >
+                                      <div>
+                                        <span style={{ fontWeight: 600 }}>
+                                          {it.quantity}× {it.item_name}
+                                        </span>
+                                        {it.options_summary && (
+                                          <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                                            • {it.options_summary}
+                                          </div>
+                                        )}
+                                        {it.note && (
+                                          <div style={{ fontSize: 11, color: "var(--terracotta)" }}>
+                                            หมายเหตุ: {it.note}
+                                          </div>
+                                        )}
+                                      </div>
+                                      <span
+                                        className="mono"
+                                        style={{ whiteSpace: "nowrap", color: "var(--ink-soft)" }}
+                                      >
+                                        ฿{it.item_total.toFixed(0)}
+                                      </span>
+                                    </div>
+                                  ))
+                                )}
+                                {ord.note && (
+                                  <div
+                                    style={{
+                                      fontSize: 11,
+                                      color: "var(--amber)",
+                                      marginTop: 2,
+                                    }}
+                                  >
+                                    หมายเหตุบิล: {ord.note}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                            <td>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+                                <span
+                                  className={`badge ${
+                                    ord.payment_method === "promptpay"
+                                      ? "badge-navy"
+                                      : "badge-sand"
+                                  }`}
+                                >
+                                  {ord.payment_method === "promptpay"
+                                    ? "PromptPay"
+                                    : ord.payment_method === "cash"
+                                      ? "เงินสด"
+                                      : ord.payment_method === "card"
+                                        ? "บัตร"
+                                        : "ยังไม่ระบุ"}
+                                </span>
+                                <span
+                                  className={`badge ${
+                                    ord.status === "cancelled"
+                                      ? "badge-crimson"
+                                      : ord.payment_status === "paid"
+                                        ? "badge-matcha"
+                                        : "badge-amber"
+                                  }`}
+                                >
+                                  {ord.status === "cancelled"
+                                    ? "ยกเลิกบิล"
+                                    : ord.payment_status === "paid"
+                                      ? "ชำระแล้ว"
+                                      : ord.payment_status === "partial"
+                                        ? "ชำระบางส่วน"
+                                        : "รอชำระเงิน"}
+                                </span>
+                              </div>
+                            </td>
+                            <td>
+                              <div className="mono" style={{ fontWeight: 700, fontSize: 13.5 }}>
+                                ฿
+                                {ord.total.toLocaleString("th-TH", {
+                                  minimumFractionDigits: 2,
+                                })}
+                              </div>
+                              {ord.discount > 0 && (
+                                <div style={{ fontSize: 11, color: "var(--matcha)" }}>
+                                  ลด -฿{ord.discount.toFixed(0)}
+                                </div>
+                              )}
+                            </td>
+                            <td>
+                              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => setViewingReceiptOrder(ord)}
+                                  title={`ดูใบเสร็จบิล ${ord.order_no}`}
+                                >
+                                  <Receipt size={13} />
+                                  ใบเสร็จ
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-danger btn-sm"
+                                  onClick={() => handleDeleteOrderSale(ord.id, ord.order_no)}
+                                  title={`ลบบิล ${ord.order_no}`}
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -3597,6 +3940,14 @@ export default function AdminPage() {
             </div>
           </form>
         </div>
+      )}
+
+      {viewingReceiptOrder && (
+        <ReceiptModal
+          order={viewingReceiptOrder}
+          settings={settings}
+          onClose={() => setViewingReceiptOrder(null)}
+        />
       )}
     </AppShell>
   );
