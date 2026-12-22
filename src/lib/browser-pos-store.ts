@@ -673,9 +673,98 @@ export function handleBrowserStoreRequest(
     return { status: 200, data: { ok: true, categories: state.categories } };
   }
 
-  // Tables
+  // Tables & Zones
+  const getZonesList = () => {
+    const base =
+      Array.isArray(state.settings.table_zones) && state.settings.table_zones.length > 0
+        ? [...state.settings.table_zones]
+        : ["ในร้าน", "ระเบียงสวน", "เคาน์เตอร์บาร์", "ห้องส่วนตัว"];
+    for (const t of state.tables) {
+      const z = String(t.zone || "").trim();
+      if (z && !base.includes(z)) base.push(z);
+    }
+    return base;
+  };
+  const saveZonesList = (next: string[]) => {
+    const cleaned = Array.from(new Set(next.map((z) => String(z).trim()).filter(Boolean)));
+    state.settings.table_zones = cleaned.length > 0 ? cleaned : ["ในร้าน"];
+    saveStore(state);
+    return state.settings.table_zones;
+  };
+
+  if (route === "/api/tables/zones") {
+    if (method === "GET") {
+      return { status: 200, data: { zones: getZonesList() } };
+    }
+    if (method === "POST") {
+      const name = String(body.name || "").trim();
+      if (!name) return { status: 400, data: { error: "กรุณาระบุชื่อโซน" } };
+      const cur = getZonesList();
+      if (cur.includes(name)) {
+        return { status: 400, data: { error: `มีโซน "${name}" อยู่แล้ว` } };
+      }
+      const updated = saveZonesList([...cur, name]);
+      return { status: 200, data: { zones: updated, tables: state.tables } };
+    }
+    if (method === "PATCH") {
+      if (body.allow_promptpay !== undefined) {
+        const allow = Boolean(body.allow_promptpay);
+        for (const t of state.tables) {
+          if (!body.zone || body.zone === "__ALL__" || t.zone === String(body.zone)) {
+            t.allow_promptpay = allow;
+          }
+        }
+        saveStore(state);
+        return { status: 200, data: { zones: getZonesList(), tables: state.tables } };
+      }
+      const oldName = String(body.oldName || "").trim();
+      const newName = String(body.newName || "").trim();
+      if (!oldName || !newName) {
+        return { status: 400, data: { error: "กรุณาระบุชื่อโซนเดิมและชื่อโซนใหม่" } };
+      }
+      for (const t of state.tables) {
+        if (t.zone === oldName) t.zone = newName;
+      }
+      const next = getZonesList().map((z) => (z === oldName ? newName : z));
+      if (!next.includes(newName)) next.push(newName);
+      const updated = saveZonesList(next);
+      return { status: 200, data: { zones: updated, tables: state.tables } };
+    }
+    if (method === "DELETE") {
+      const name = String(body.name || "").trim();
+      const moveToZone = String(body.moveToZone || "").trim();
+      if (!name) return { status: 400, data: { error: "กรุณาระบุชื่อโซนที่ต้องการลบ" } };
+      const remaining = getZonesList().filter((z) => z !== name);
+      const targetZone = moveToZone || remaining[0] || "ในร้าน";
+      let moved = false;
+      for (const t of state.tables) {
+        if (t.zone === name) {
+          t.zone = targetZone;
+          moved = true;
+        }
+      }
+      if (moved && !remaining.includes(targetZone)) {
+        remaining.push(targetZone);
+      }
+      const updated = saveZonesList(remaining.length > 0 ? remaining : [targetZone]);
+      return { status: 200, data: { zones: updated, tables: state.tables } };
+    }
+  }
+
   if (route === "/api/tables") {
     if (method === "GET") {
+      if (query.code) {
+        const codeUp = String(query.code).trim().toUpperCase();
+        const found = state.tables.find((t) => t.code.toUpperCase() === codeUp);
+        return {
+          status: 200,
+          data: {
+            table: found
+              ? { ...found, allow_promptpay: Boolean(found.allow_promptpay) }
+              : null,
+          },
+        };
+      }
       const enriched = state.tables.map((t) => {
         const active = state.orders.filter(
           (o) =>
@@ -685,28 +774,33 @@ export function handleBrowserStoreRequest(
         );
         return {
           ...t,
+          allow_promptpay: Boolean(t.allow_promptpay),
           status: active.length > 0 && t.status === "available" ? "occupied" : t.status,
           active_order_count: active.length,
           unpaid_total: active.reduce((s, o) => s + (o.remaining_amount || o.total), 0),
           latest_order_id: active.length > 0 ? active[active.length - 1].id : null,
         };
       });
-      return { status: 200, data: { tables: enriched } };
+      return { status: 200, data: { tables: enriched, zones: getZonesList() } };
     }
     if (method === "POST") {
       const id = state.tables.reduce((m, t) => Math.max(m, t.id), 0) + 1;
       const code = String(body.code || `T0${id}`).toUpperCase();
+      const zone = String(body.zone || "ในร้าน").trim() || "ในร้าน";
       state.tables.push({
         id,
         code,
         name: String(body.name || `โต๊ะ ${code}`),
-        zone: String(body.zone || "ในร้าน"),
+        zone,
         capacity: Number(body.capacity || 4),
         status: "available",
         qr_token: `qr-${code.toLowerCase()}`,
+        allow_promptpay: Boolean(body.allow_promptpay),
       });
-      saveStore(state);
-      return { status: 200, data: { ok: true, id } };
+      const zones = getZonesList();
+      if (!zones.includes(zone)) saveZonesList([...zones, zone]);
+      else saveStore(state);
+      return { status: 200, data: { ok: true, id, zones: getZonesList() } };
     }
   }
   const tblMatch = route.match(/^\/api\/tables\/(\d+)$/);
@@ -714,16 +808,27 @@ export function handleBrowserStoreRequest(
     const tblId = Number(tblMatch[1]);
     if (method === "PATCH") {
       const tbl = state.tables.find((t) => t.id === tblId);
-      if (tbl && body.status) {
-        tbl.status = body.status as DiningTable["status"];
+      if (tbl) {
+        if (body.status !== undefined) tbl.status = body.status as DiningTable["status"];
+        if (body.name !== undefined) tbl.name = String(body.name).trim();
+        if (body.zone !== undefined) {
+          const nextZone = String(body.zone).trim() || "ในร้าน";
+          tbl.zone = nextZone;
+          const zones = getZonesList();
+          if (!zones.includes(nextZone)) saveZonesList([...zones, nextZone]);
+        }
+        if (body.capacity !== undefined) tbl.capacity = Math.max(1, Number(body.capacity || 1));
+        if (body.allow_promptpay !== undefined) {
+          tbl.allow_promptpay = Boolean(body.allow_promptpay);
+        }
         saveStore(state);
       }
-      return { status: 200, data: { ok: true } };
+      return { status: 200, data: { ok: true, zones: getZonesList() } };
     }
     if (method === "DELETE") {
       state.tables = state.tables.filter((t) => t.id !== tblId);
       saveStore(state);
-      return { status: 200, data: { ok: true } };
+      return { status: 200, data: { ok: true, zones: getZonesList() } };
     }
   }
 

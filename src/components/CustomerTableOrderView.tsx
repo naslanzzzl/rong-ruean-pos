@@ -8,15 +8,18 @@ import {
   Coffee,
   Minus,
   Plus,
+  QrCode,
   ShoppingBag,
   Sparkles,
   Store,
   Wifi,
   X,
 } from "lucide-react";
+import PaymentModal from "@/components/PaymentModal";
 import { resolveAssetUrl } from "@/lib/cloud-config";
 import type {
   Category,
+  DiningTable,
   MenuItem,
   Order,
   SelectedOption,
@@ -41,9 +44,11 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
   ).toUpperCase();
 
   const [settings, setSettings] = useState<ShopSettings | null>(null);
+  const [tableInfo, setTableInfo] = useState<DiningTable | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [tableOrders, setTableOrders] = useState<Order[]>([]);
+  const [payingOrder, setPayingOrder] = useState<Order | null>(null);
 
   const [activeTab, setActiveTab] = useState<"menu" | "orders">("menu");
   const [selectedCat, setSelectedCat] = useState<number | "all">("all");
@@ -61,17 +66,20 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
-    const [sRes, mRes, oRes] = await Promise.all([
+    const [sRes, tRes, mRes, oRes] = await Promise.all([
       fetch("/api/settings"),
+      fetch(`/api/tables?code=${encodeURIComponent(tableCode)}`),
       fetch("/api/menu"),
       fetch(`/api/orders?tableCode=${encodeURIComponent(tableCode)}`),
     ]);
-    const [sData, mData, oData] = await Promise.all([
+    const [sData, tData, mData, oData] = await Promise.all([
       sRes.json(),
+      tRes.json(),
       mRes.json(),
       oRes.json(),
     ]);
     if (sData.settings) setSettings(sData.settings);
+    if (tData.table !== undefined) setTableInfo(tData.table);
     if (mData.categories) setCategories(mData.categories);
     if (mData.items) setMenuItems(mData.items);
     if (oData.orders) setTableOrders(oData.orders);
@@ -544,13 +552,24 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
                     </div>
 
                     {ord.payment_status !== "paid" ? (
-                      <span
-                        className="badge badge-sand"
-                        style={{ padding: "6px 12px", fontSize: 12.5 }}
-                      >
-                        <Store size={14} />
-                        ชำระเงินที่เคาน์เตอร์
-                      </span>
+                      tableInfo?.allow_promptpay ? (
+                        <button
+                          type="button"
+                          className="btn btn-promptpay btn-sm"
+                          onClick={() => setPayingOrder(ord)}
+                        >
+                          <QrCode size={14} />
+                          ชำระเงินพร้อมเพย์
+                        </button>
+                      ) : (
+                        <span
+                          className="badge badge-sand"
+                          style={{ padding: "6px 12px", fontSize: 12.5 }}
+                        >
+                          <Store size={14} />
+                          ชำระเงินที่เคาน์เตอร์
+                        </span>
+                      )
                     ) : (
                       <span className="badge badge-matcha">
                         <CheckCircle2 size={14} />
@@ -805,6 +824,24 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
             </div>
           </div>
         </div>
+      )}
+
+      {payingOrder && (
+        <PaymentModal
+          order={payingOrder}
+          settings={settings}
+          customerMode
+          onClose={() => setPayingOrder(null)}
+          onPaid={async () => {
+            setPayingOrder(null);
+            setBannerMsg("ชำระเงินพร้อมเพย์เรียบร้อยแล้ว ขอบคุณครับ!");
+            setTimeout(() => setBannerMsg(null), 5000);
+            await loadAll();
+          }}
+          onOrderUpdated={async () => {
+            await loadAll();
+          }}
+        />
       )}
     </div>
   );

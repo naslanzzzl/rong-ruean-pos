@@ -177,7 +177,8 @@ function initSchema(db: DatabaseSync) {
       zone TEXT NOT NULL DEFAULT 'ในร้าน',
       capacity INTEGER NOT NULL DEFAULT 4,
       status TEXT NOT NULL DEFAULT 'available',
-      qr_token TEXT NOT NULL
+      qr_token TEXT NOT NULL,
+      allow_promptpay INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS orders (
@@ -303,6 +304,15 @@ function runMigrations(db: DatabaseSync) {
     "receipt_footer",
     "TEXT NOT NULL DEFAULT 'ขอบคุณที่แวะมาอุดหนุน โรงเรือน โอกาสหน้าเชิญใหม่นะครับ'"
   );
+  ensureColumn(
+    db,
+    "settings",
+    "table_zones",
+    `TEXT NOT NULL DEFAULT '["ในร้าน","ระเบียงสวน","เคาน์เตอร์บาร์","ห้องส่วนตัว"]'`
+  );
+
+  // Dining tables new columns
+  ensureColumn(db, "dining_tables", "allow_promptpay", "INTEGER NOT NULL DEFAULT 0");
 
   // Orders new columns
   ensureColumn(db, "orders", "member_id", "INTEGER REFERENCES members(id) ON DELETE SET NULL");
@@ -697,10 +707,50 @@ export function computeMemberTier(totalSpent: number): MemberTier {
   return "Member";
 }
 
+export const DEFAULT_TABLE_ZONES = [
+  "ในร้าน",
+  "ระเบียงสวน",
+  "เคาน์เตอร์บาร์",
+  "ห้องส่วนตัว",
+];
+
 export function getSettings(): ShopSettings {
   const db = getDb();
   const row = db.prepare("SELECT * FROM settings WHERE id = 1").get();
-  return toPlain<ShopSettings>(row);
+  const plain = toPlain<Record<string, unknown>>(row);
+  let zones = DEFAULT_TABLE_ZONES;
+  try {
+    const parsed = JSON.parse(String(plain.table_zones || "[]"));
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      zones = parsed.map((z) => String(z).trim()).filter(Boolean);
+    }
+  } catch {
+    zones = DEFAULT_TABLE_ZONES;
+  }
+  return {
+    ...(plain as unknown as ShopSettings),
+    table_zones: zones,
+  };
+}
+
+export function getTableZones(): string[] {
+  const db = getDb();
+  const settings = getSettings();
+  const base = Array.isArray(settings.table_zones) ? [...settings.table_zones] : [...DEFAULT_TABLE_ZONES];
+  const rows = db.prepare("SELECT DISTINCT zone FROM dining_tables ORDER BY id ASC").all() as Array<{ zone: string }>;
+  for (const r of rows) {
+    const z = String(r.zone || "").trim();
+    if (z && !base.includes(z)) base.push(z);
+  }
+  return base;
+}
+
+export function saveTableZones(zones: string[]): string[] {
+  const db = getDb();
+  const cleaned = Array.from(new Set(zones.map((z) => String(z).trim()).filter(Boolean)));
+  const finalZones = cleaned.length > 0 ? cleaned : ["ในร้าน"];
+  db.prepare("UPDATE settings SET table_zones = ? WHERE id = 1").run(JSON.stringify(finalZones));
+  return finalZones;
 }
 
 export function getMembers(searchQuery?: string): Member[] {
@@ -884,7 +934,12 @@ export function getTablesWithSummary(): DiningTable[] {
     `
     )
     .all();
-  return toPlain<DiningTable[]>(rows);
+  return toPlain<Array<DiningTable & { allow_promptpay?: number | boolean }>>(rows).map(
+    (r) => ({
+      ...r,
+      allow_promptpay: Boolean(r.allow_promptpay),
+    })
+  );
 }
 
 export function hydrateOrders(rawOrders: unknown[]): Order[] {

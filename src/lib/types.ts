@@ -69,6 +69,7 @@ export interface ShopSettings {
   printer_port: number;
   printer_auto_cut: number;
   printer_cash_drawer: number;
+  table_zones?: string[];
 }
 
 export interface Member {
@@ -138,6 +139,7 @@ export interface DiningTable {
   capacity: number;
   status: TableStatus;
   qr_token: string;
+  allow_promptpay?: boolean;
   active_order_count?: number;
   unpaid_total?: number;
   latest_order_id?: number | null;

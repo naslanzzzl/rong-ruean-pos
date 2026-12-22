@@ -433,6 +433,7 @@ function readSettingsMap() {
     printer_port: Number(raw.printer_port || 9100),
     printer_auto_cut: Number(raw.printer_auto_cut !== undefined ? raw.printer_auto_cut : 1),
     printer_cash_drawer: Number(raw.printer_cash_drawer !== undefined ? raw.printer_cash_drawer : 1),
+    table_zones: String(raw.table_zones || '["ในร้าน","ระเบียงสวน","เคาน์เตอร์บาร์","ห้องส่วนตัว"]'),
   };
 }
 
@@ -850,9 +851,140 @@ function dispatchRoute(method, route, query, body, session) {
     }
   }
 
-  // 7. Tables
+  // 7. Tables & Zones
+  function getZonesListGas() {
+    const settings = readSettingsMap();
+    let base = ["ในร้าน", "ระเบียงสวน", "เคาน์เตอร์บาร์", "ห้องส่วนตัว"];
+    if (settings.table_zones) {
+      try {
+        const parsed = JSON.parse(String(settings.table_zones));
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          base = parsed.map(function (z) { return String(z).trim(); }).filter(Boolean);
+        }
+      } catch (_) {}
+    }
+    const tables = readRows(SHEET_NAMES.TABLES);
+    tables.forEach(function (t) {
+      const z = String(t.zone || "").trim();
+      if (z && base.indexOf(z) === -1) base.push(z);
+    });
+    return base;
+  }
+
+  function saveZonesListGas(zones) {
+    const seen = {};
+    const cleaned = [];
+    zones.forEach(function (z) {
+      const s = String(z || "").trim();
+      if (s && !seen[s]) {
+        seen[s] = true;
+        cleaned.push(s);
+      }
+    });
+    const finalZones = cleaned.length > 0 ? cleaned : ["ในร้าน"];
+    saveSettingsMap({ table_zones: JSON.stringify(finalZones) });
+    return finalZones;
+  }
+
+  function ensureTableAllowPromptPayHeader() {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.TABLES);
+    if (!sheet) return;
+    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function (h) {
+      return String(h).trim();
+    });
+    if (headers.indexOf("allow_promptpay") === -1) {
+      sheet.getRange(1, headers.length + 1).setValue("allow_promptpay");
+    }
+  }
+
+  if (route === "/api/tables/zones") {
+    const deny = requireRole(session, ["admin", "cashier"]);
+    if (deny) return deny;
+    if (method === "GET") {
+      return { zones: getZonesListGas() };
+    }
+    if (method === "POST") {
+      const name = String(body.name || "").trim();
+      if (!name) return { __status: 400, error: "กรุณาระบุชื่อโซน" };
+      const cur = getZonesListGas();
+      if (cur.indexOf(name) !== -1) return { __status: 400, error: 'มีโซน "' + name + '" อยู่แล้ว' };
+      const updated = saveZonesListGas(cur.concat([name]));
+      return { zones: updated };
+    }
+    if (method === "PATCH") {
+      ensureTableAllowPromptPayHeader();
+      if (body.allow_promptpay !== undefined) {
+        const val = body.allow_promptpay ? 1 : 0;
+        const rows = readRows(SHEET_NAMES.TABLES);
+        rows.forEach(function (r) {
+          if (!body.zone || body.zone === "__ALL__" || String(r.zone) === String(body.zone)) {
+            writeRowById(SHEET_NAMES.TABLES, Number(r.id), function (t) {
+              t.allow_promptpay = val;
+              return t;
+            });
+          }
+        });
+        return { zones: getZonesListGas() };
+      }
+      const oldName = String(body.oldName || "").trim();
+      const newName = String(body.newName || "").trim();
+      if (!oldName || !newName) return { __status: 400, error: "กรุณาระบุชื่อโซนเดิมและชื่อโซนใหม่" };
+      const rows = readRows(SHEET_NAMES.TABLES);
+      rows.forEach(function (r) {
+        if (String(r.zone) === oldName) {
+          writeRowById(SHEET_NAMES.TABLES, Number(r.id), function (t) {
+            t.zone = newName;
+            return t;
+          });
+        }
+      });
+      const next = getZonesListGas().map(function (z) { return z === oldName ? newName : z; });
+      if (next.indexOf(newName) === -1) next.push(newName);
+      return { zones: saveZonesListGas(next) };
+    }
+    if (method === "DELETE") {
+      const name = String(body.name || "").trim();
+      const moveToZone = String(body.moveToZone || "").trim();
+      if (!name) return { __status: 400, error: "กรุณาระบุชื่อโซนที่ต้องการลบ" };
+      const remaining = getZonesListGas().filter(function (z) { return z !== name; });
+      const targetZone = moveToZone || remaining[0] || "ในร้าน";
+      const rows = readRows(SHEET_NAMES.TABLES);
+      let moved = false;
+      rows.forEach(function (r) {
+        if (String(r.zone) === name) {
+          moved = true;
+          writeRowById(SHEET_NAMES.TABLES, Number(r.id), function (t) {
+            t.zone = targetZone;
+            return t;
+          });
+        }
+      });
+      if (moved && remaining.indexOf(targetZone) === -1) remaining.push(targetZone);
+      return { zones: saveZonesListGas(remaining.length > 0 ? remaining : [targetZone]) };
+    }
+  }
+
   if (route === "/api/tables") {
     if (method === "GET") {
+      if (query.code) {
+        const codeUp = String(query.code).trim().toUpperCase();
+        const found = readRows(SHEET_NAMES.TABLES).find(function (t) {
+          return String(t.code || "").toUpperCase() === codeUp;
+        });
+        return {
+          table: found
+            ? {
+                id: Number(found.id),
+                code: String(found.code),
+                name: String(found.name),
+                zone: String(found.zone || "ในร้าน"),
+                capacity: Number(found.capacity || 4),
+                status: String(found.status || "available"),
+                allow_promptpay: Number(found.allow_promptpay || 0) === 1 || found.allow_promptpay === true,
+              }
+            : null,
+        };
+      }
       const orders = readRows(SHEET_NAMES.ORDERS).map(hydrateOrderRow);
       const tables = readRows(SHEET_NAMES.TABLES).map(function (t) {
         const code = String(t.code);
@@ -868,29 +1000,35 @@ function dispatchRoute(method, route, query, body, session) {
           capacity: Number(t.capacity || 4),
           status: active.length > 0 && String(t.status) === "available" ? "occupied" : String(t.status || "available"),
           qr_token: String(t.qr_token || ""),
+          allow_promptpay: Number(t.allow_promptpay || 0) === 1 || t.allow_promptpay === true,
           active_order_count: active.length,
           unpaid_total: unpaidTotal,
           latest_order_id: active.length > 0 ? active[active.length - 1].id : null,
         };
       });
-      return { tables: tables };
+      return { tables: tables, zones: getZonesListGas() };
     }
     if (method === "POST") {
       const deny = requireRole(session, ["admin", "cashier"]);
       if (deny) return deny;
+      ensureTableAllowPromptPayHeader();
       const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.TABLES);
       const id = nextId(SHEET_NAMES.TABLES);
       const code = String(body.code || ("T0" + id)).toUpperCase().trim();
+      const zone = String(body.zone || "ในร้าน").trim() || "ในร้าน";
       sheet.appendRow([
         id,
         code,
         String(body.name || ("โต๊ะ " + code)),
-        String(body.zone || "ในร้าน"),
+        zone,
         Number(body.capacity || 4),
         "available",
         "qr-" + code.toLowerCase(),
+        body.allow_promptpay ? 1 : 0,
       ]);
-      return { ok: true, id: id };
+      const zones = getZonesListGas();
+      if (zones.indexOf(zone) === -1) saveZonesListGas(zones.concat([zone]));
+      return { ok: true, id: id, zones: getZonesListGas() };
     }
   }
   const tblMatch = route.match(/^\/api\/tables\/(\d+)$/);
@@ -898,15 +1036,24 @@ function dispatchRoute(method, route, query, body, session) {
     const deny = requireRole(session, ["admin", "cashier"]);
     if (deny) return deny;
     if (method === "PATCH") {
+      ensureTableAllowPromptPayHeader();
       writeRowById(SHEET_NAMES.TABLES, Number(tblMatch[1]), function (t) {
-        if (body.status) t.status = String(body.status);
+        if (body.status !== undefined) t.status = String(body.status);
+        if (body.name !== undefined) t.name = String(body.name).trim();
+        if (body.zone !== undefined) {
+          t.zone = String(body.zone).trim() || "ในร้าน";
+          const zones = getZonesListGas();
+          if (zones.indexOf(t.zone) === -1) saveZonesListGas(zones.concat([t.zone]));
+        }
+        if (body.capacity !== undefined) t.capacity = Math.max(1, Number(body.capacity || 1));
+        if (body.allow_promptpay !== undefined) t.allow_promptpay = body.allow_promptpay ? 1 : 0;
         return t;
       });
-      return { ok: true };
+      return { ok: true, zones: getZonesListGas() };
     }
     if (method === "DELETE") {
       deleteRowById(SHEET_NAMES.TABLES, Number(tblMatch[1]));
-      return { ok: true };
+      return { ok: true, zones: getZonesListGas() };
     }
   }
 
@@ -1408,13 +1555,27 @@ function dispatchRoute(method, route, query, body, session) {
     };
   }
 
-  // 12. PromptPay Slip Verification & Google Drive Upload (Staff Only)
+  // 12. PromptPay Slip Verification & Google Drive Upload
   if (route === "/api/payments/verify-slip" && method === "POST") {
-    const deny = requireRole(session, ["admin", "cashier"]);
-    if (deny) return deny;
+    const isStaff = session && (session.role === "admin" || session.role === "cashier");
     const orderId = Number(body.orderId);
     const splitId = body.splitId ? Number(body.splitId) : null;
-    const manualApprove = Boolean(body.manualApprove);
+    const manualApprove = isStaff && Boolean(body.manualApprove);
+    if (!isStaff) {
+      const ordRow = readRows(SHEET_NAMES.ORDERS).find(function (o) {
+        return Number(o.id) === orderId;
+      });
+      const tableCode = ordRow ? String(ordRow.table_code || "").toUpperCase() : "";
+      const tblRow = tableCode
+        ? readRows(SHEET_NAMES.TABLES).find(function (t) {
+            return String(t.code || "").toUpperCase() === tableCode;
+          })
+        : null;
+      const allowed = tblRow && (Number(tblRow.allow_promptpay || 0) === 1 || tblRow.allow_promptpay === true);
+      if (!allowed) {
+        return { __status: 403, error: "โต๊ะนี้ปิดรับชำระเงินพร้อมเพย์ฝั่งลูกค้า กรุณาชำระเงินที่เคาน์เตอร์" };
+      }
+    }
     const fileBase64 = body.fileBase64 || "";
     const fileName = body.fileName || ("slip-" + orderId + "-" + Date.now() + ".jpg");
     const mimeType = body.mimeType || "image/jpeg";

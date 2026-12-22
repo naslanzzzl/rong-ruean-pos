@@ -18,18 +18,12 @@ const SLIP_DIR = path.join(DATA_DIR, "slips");
 
 export async function POST(request: Request) {
   const { authorized } = await requireStaffRole(["admin", "cashier"]);
-  if (!authorized) {
-    return NextResponse.json(
-      { error: "ระบบชำระเงิน QR ฝั่งลูกค้าถูกปิดใช้งาน กรุณาชำระเงินที่เคาน์เตอร์" },
-      { status: 403 }
-    );
-  }
   try {
     const formData = await request.formData();
     const orderId = Number(formData.get("orderId"));
     const rawSplitId = formData.get("splitId");
     const splitId = rawSplitId ? Number(rawSplitId) : null;
-    const manualApprove = formData.get("manualApprove") === "true";
+    const manualApprove = authorized && formData.get("manualApprove") === "true";
     const file = formData.get("file");
 
     const db = getDb();
@@ -38,6 +32,23 @@ export async function POST(request: Request) {
     const currentOrder = getSingleHydratedOrder(orderId);
     if (!currentOrder) {
       return NextResponse.json({ error: "ไม่พบออเดอร์นี้" }, { status: 404 });
+    }
+
+    if (!authorized) {
+      // Allow customer self-service PromptPay only if the table explicitly enables allow_promptpay
+      let tableAllowsPromptpay = false;
+      if (currentOrder.table_id) {
+        const tbl = db
+          .prepare("SELECT allow_promptpay FROM dining_tables WHERE id = ?")
+          .get(currentOrder.table_id) as { allow_promptpay?: number } | undefined;
+        tableAllowsPromptpay = Boolean(tbl?.allow_promptpay);
+      }
+      if (!tableAllowsPromptpay) {
+        return NextResponse.json(
+          { error: "โต๊ะนี้ปิดรับชำระเงินพร้อมเพย์ฝั่งลูกค้า กรุณาชำระเงินที่เคาน์เตอร์" },
+          { status: 403 }
+        );
+      }
     }
 
     let expectedAmount =
