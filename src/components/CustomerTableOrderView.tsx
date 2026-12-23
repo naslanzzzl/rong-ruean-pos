@@ -35,24 +35,33 @@ interface CartLine {
   unitPrice: number;
 }
 
-const ONLINE_ORDERS_KEY = "rr_online_order_nos_v1";
+const LEGACY_ONLINE_ORDERS_KEY = "rr_online_order_nos_v1";
+const ONLINE_ACTIVE_ORDER_KEY = "rr_online_active_order_no_v1";
 
-function readSavedOnlineOrderNos(): string[] {
-  if (typeof window === "undefined") return [];
+function readActiveOnlineOrderNo(): string | null {
+  if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(ONLINE_ORDERS_KEY);
-    const arr = JSON.parse(raw || "[]");
-    return Array.isArray(arr) ? arr.map(String).filter(Boolean).slice(0, 20) : [];
+    // Clear legacy multi-order history so previous orders never appear
+    window.localStorage.removeItem(LEGACY_ONLINE_ORDERS_KEY);
+    const val = window.sessionStorage.getItem(ONLINE_ACTIVE_ORDER_KEY);
+    return val && val.trim() ? val.trim() : null;
   } catch {
-    return [];
+    return null;
   }
 }
 
-function saveOnlineOrderNo(orderNo: string) {
-  if (typeof window === "undefined" || !orderNo) return;
-  const cur = readSavedOnlineOrderNos();
-  const next = [orderNo, ...cur.filter((x) => x !== orderNo)].slice(0, 20);
-  window.localStorage.setItem(ONLINE_ORDERS_KEY, JSON.stringify(next));
+function setActiveOnlineOrderNo(orderNo: string | null) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(LEGACY_ONLINE_ORDERS_KEY);
+    if (orderNo && orderNo.trim()) {
+      window.sessionStorage.setItem(ONLINE_ACTIVE_ORDER_KEY, orderNo.trim());
+    } else {
+      window.sessionStorage.removeItem(ONLINE_ACTIVE_ORDER_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) {
@@ -100,12 +109,12 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
 
   const loadAll = useCallback(async () => {
     if (isOnlineMode) {
-      const savedNos = readSavedOnlineOrderNos();
+      const activeNo = readActiveOnlineOrderNo();
       const [sRes, mRes, oRes] = await Promise.all([
         fetch("/api/settings"),
         fetch("/api/menu"),
-        savedNos.length > 0
-          ? fetch(`/api/orders?orderNos=${encodeURIComponent(savedNos.join(","))}`)
+        activeNo
+          ? fetch(`/api/orders?orderNos=${encodeURIComponent(activeNo)}`)
           : Promise.resolve(null),
       ]);
       const [sData, mData, oData] = await Promise.all([
@@ -116,7 +125,15 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
       if (sData.settings) setSettings(sData.settings);
       if (mData.categories) setCategories(mData.categories);
       if (mData.items) setMenuItems(mData.items);
-      if (oData.orders) setTableOrders(oData.orders);
+      if (activeNo && Array.isArray(oData.orders)) {
+        setTableOrders(
+          oData.orders.filter(
+            (o: Order) => o.order_no === activeNo && o.status !== "cancelled"
+          )
+        );
+      } else {
+        setTableOrders([]);
+      }
       return;
     }
 
@@ -284,7 +301,8 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
       setActiveTab("orders");
 
       if (isOnlineMode && data.order) {
-        saveOnlineOrderNo(data.order.order_no);
+        setActiveOnlineOrderNo(data.order.order_no);
+        setTableOrders([data.order]);
         if (onlineRequirePrepay) {
           setPayingOrder(data.order);
           setBannerMsg(
@@ -608,7 +626,9 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
                 className="card card-pad"
                 style={{ textAlign: "center", color: "var(--ink-muted)" }}
               >
-                ยังไม่มีรายการสั่งอาหารสำหรับโต๊ะ {tableCode}
+                {isOnlineMode
+                  ? "ยังไม่มีออเดอร์ในรอบนี้ กรุณาเลือกเมนูและกดสั่งอาหาร"
+                  : `ยังไม่มีรายการสั่งอาหารสำหรับโต๊ะ ${tableCode}`}
               </div>
             ) : (
               tableOrders.map((ord) => (
@@ -761,6 +781,19 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
                         ? "ส่งสลิปแล้ว — รอทางร้านตรวจสอบสลิปก่อนเริ่มปรุงออเดอร์ครับ"
                         : "ยังไม่ส่งเข้าครัว — กรุณากดปุ่ม 'ชำระเงินพร้อมเพย์' และแนบสลิปเพื่อยืนยันออเดอร์"}
                     </div>
+                  )}
+                  {isOnlineMode && ord.payment_status === "paid" && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm btn-block"
+                      onClick={() => {
+                        setActiveOnlineOrderNo(null);
+                        setTableOrders([]);
+                        setActiveTab("menu");
+                      }}
+                    >
+                      สั่งออเดอร์ใหม่
+                    </button>
                   )}
                 </div>
               ))
