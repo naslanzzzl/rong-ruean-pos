@@ -12,7 +12,6 @@ import {
   toBkkTimestamp,
 } from "@/lib/db";
 import { generatePromptPayPayload } from "@/lib/promptpay";
-import { verifyBankSlip } from "@/lib/slip-verifier";
 
 const SLIP_DIR = path.join(DATA_DIR, "slips");
 
@@ -207,28 +206,12 @@ export async function POST(request: Request) {
     fs.writeFileSync(fullPath, buffer);
     const publicPath = `/api/slips/${fileName}`;
 
-    const isDuplicateRef = (ref: string) => {
-      const found = db
-        .prepare(
-          "SELECT id FROM payments WHERE slip_ref = ? AND verification_status IN ('verified', 'manual_approved') LIMIT 1"
-        )
-        .get(ref);
-      return Boolean(found);
-    };
-
-    const result = await verifyBankSlip({
-      fileBuffer: buffer,
-      fileName: file.name || fileName,
-      mimeType: file.type || "image/jpeg",
-      expectedAmount,
-      settings,
-      isDuplicateRef,
-    });
-
-    const shouldMarkPaid =
-      (result.verified && Boolean(settings.auto_approve_verified_slip)) || manualApprove;
-    const paymentVerificationStatus =
-      manualApprove && !result.verified ? "manual_approved" : result.status;
+    const shouldMarkPaid = Boolean(manualApprove);
+    const slipRef = `SLIP-${orderId}-${Date.now()}`;
+    const paymentVerificationStatus = shouldMarkPaid ? "manual_approved" : "pending";
+    const verifyMsg = shouldMarkPaid
+      ? `พนักงานตรวจสอบสลิป${splitLabel} และยืนยันยอดโอน ฿${expectedAmount.toFixed(2)} เรียบร้อยแล้ว`
+      : `แนบสลิปเรียบร้อยแล้ว — รอทางร้านตรวจสอบยอดเงิน ฿${expectedAmount.toFixed(2)} จากสลิปก่อนยืนยันและส่งเข้าครัว`;
 
     db.prepare(`
       INSERT INTO payments (
@@ -236,49 +219,55 @@ export async function POST(request: Request) {
         slip_ref, slip_provider, verification_status, verification_message,
         verification_raw_json, verified_sender, verified_bank, verified_receiver,
         verified_amount, created_at, verified_at
-      ) VALUES (?, ?, 'promptpay', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, 'promptpay', ?, ?, ?, ?, 'manual', ?, ?, '{}', NULL, NULL, ?, ?, ?, ?)
     `).run(
       orderId,
       splitId,
       expectedAmount,
       payload,
       publicPath,
-      result.transRef,
-      result.provider,
+      slipRef,
       paymentVerificationStatus,
-      result.message,
-      JSON.stringify(result.raw),
-      result.senderName,
-      result.senderBank,
-      result.receiverName,
-      result.amount,
+      verifyMsg,
+      settings.promptpay_name,
+      shouldMarkPaid ? expectedAmount : null,
       now,
       shouldMarkPaid ? now : null
     );
 
-    const fullyPaid = finalizeSettlementState(
-      shouldMarkPaid,
-      publicPath,
-      result.transRef
-    );
+    const fullyPaid = finalizeSettlementState(shouldMarkPaid, publicPath, slipRef);
     const order = getSingleHydratedOrder(orderId);
 
     return NextResponse.json({
       order,
       slipImagePath: publicPath,
-      verification: result,
+      verification: {
+        provider: "manual",
+        verified: shouldMarkPaid,
+        status: paymentVerificationStatus,
+        message: verifyMsg,
+        transRef: slipRef,
+        amount: expectedAmount,
+      },
       markedPaid: shouldMarkPaid,
       fullyPaid,
     });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "เกิดข้อผิดพลาดขณะตรวจสอบสลิป" },
+      { error: err instanceof Error ? err.message : "เกิดข้อผิดพลาดขณะบันทึกสลิป" },
       { status: 500 }
     );
   }
 }
 
 export async function PATCH(request: Request) {
+  const { authorized } = await requireStaffRole(["admin", "cashier"]);
+  if (!authorized) {
+    return NextResponse.json(
+      { error: "เฉพาะพนักงานแคชเชียร์หรือเจ้าของร้านเท่านั้นที่อนุมัติสลิปได้" },
+      { status: 403 }
+    );
+  }
   try {
     const body = await request.json();
     const paymentId = Number(body.paymentId);

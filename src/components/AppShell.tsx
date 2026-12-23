@@ -20,6 +20,7 @@ import {
   isStaticPagesBuild,
   resolveAssetUrl,
 } from "@/lib/cloud-config";
+import StaffOrderAlertCenter from "@/components/StaffOrderAlertCenter";
 import type { ShopSettings, StaffRole } from "@/lib/types";
 
 interface AppShellProps {
@@ -281,6 +282,8 @@ export default function AppShell({
         </nav>
 
         <div className="topbar-meta">
+          <StaffOrderAlertCenter role={session.role} />
+
           {(gasConnected || isStaticPagesBuild()) && (
             <Link
               href="/admin"

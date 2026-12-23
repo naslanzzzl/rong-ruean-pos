@@ -1222,6 +1222,7 @@ function dispatchRoute(method, route, query, body, session) {
         list = list.filter(function (o) {
           const isActive = o.status === "pending" || o.status === "preparing" || o.status === "ready";
           if (!isActive) return false;
+          if (o.payment_status === "pending_verification") return false;
           if (requirePrepay && o.order_type === "online" && o.payment_status !== "paid") return false;
           return true;
         });
@@ -1618,7 +1619,7 @@ function dispatchRoute(method, route, query, body, session) {
     }
 
     let tableToSync = null;
-    let verifyMsg = "ตรวจสอบสลิปพร้อมเพย์สำเร็จ และบันทึกสลิปลง Google Drive เรียบร้อย";
+    let verifyMsg = "แนบสลิปเรียบร้อยแล้ว — รอทางร้านตรวจสอบยอดโอนก่อนยืนยันและส่งเข้าครัว";
 
     const updated = writeRowById(SHEET_NAMES.ORDERS, orderId, function (r) {
       const ord = hydrateOrderRow(r);
@@ -1630,18 +1631,18 @@ function dispatchRoute(method, route, query, body, session) {
         for (let i = 0; i < splits.length; i++) {
           if (Number(splits[i].id) === splitId) {
             expectedAmount = Number(splits[i].amount);
-            splits[i].status = "paid";
+            splits[i].status = manualApprove ? "paid" : "pending_verification";
             splits[i].payment_method = "promptpay";
             splits[i].slip_image_path = driveUrl || null;
-            splits[i].paid_at = now;
+            if (manualApprove) splits[i].paid_at = now;
           }
         }
       }
 
-      const slipRef = "PP-" + Date.now();
+      const slipRef = "SLIP-" + orderId + "-" + Date.now();
       verifyMsg = manualApprove
-        ? "อนุมัติยอดโอนพร้อมเพย์ ฿" + expectedAmount.toFixed(2) + " เรียบร้อยแล้ว"
-        : "ตรวจสลิปพร้อมเพย์ ฿" + expectedAmount.toFixed(2) + " สำเร็จ" + (driveUrl ? " (บันทึกสลิปใน Google Drive แล้ว)" : "");
+        ? "พนักงานยืนยันยอดโอนพร้อมเพย์ ฿" + expectedAmount.toFixed(2) + " เรียบร้อยแล้ว"
+        : "แนบสลิปเรียบร้อยแล้ว — รอทางร้านตรวจสอบยอดเงิน ฿" + expectedAmount.toFixed(2) + " ก่อนยืนยันและส่งเข้าครัว";
 
       payments.push({
         id: Date.now(),
@@ -1652,33 +1653,38 @@ function dispatchRoute(method, route, query, body, session) {
         amount: expectedAmount,
         slip_image_path: driveUrl || null,
         slip_ref: slipRef,
-        slip_provider: settings.slip_provider || "mock",
-        verification_status: manualApprove ? "manual_approved" : "verified",
+        slip_provider: "manual",
+        verification_status: manualApprove ? "manual_approved" : "pending",
         verification_message: verifyMsg,
-        verified_amount: expectedAmount,
+        verified_amount: manualApprove ? expectedAmount : null,
         created_at: now,
-        verified_at: now,
+        verified_at: manualApprove ? now : null,
       });
 
-      if (splits.length > 0 && splitId) {
-        const paidSum = splits.filter(function (s) { return s.status === "paid"; })
-          .reduce(function (sum, s) { return sum + Number(s.amount); }, 0);
-        const allPaid = splits.every(function (s) { return s.status === "paid"; });
-        r.paid_amount = Number(paidSum.toFixed(2));
-        r.remaining_amount = Math.max(0, Number((ord.total - paidSum).toFixed(2)));
-        r.payment_status = allPaid ? "paid" : "partial";
-        r.payment_method = "promptpay";
-        if (allPaid) {
+      if (manualApprove) {
+        if (splits.length > 0 && splitId) {
+          const paidSum = splits.filter(function (s) { return s.status === "paid"; })
+            .reduce(function (sum, s) { return sum + Number(s.amount); }, 0);
+          const allPaid = splits.every(function (s) { return s.status === "paid"; });
+          r.paid_amount = Number(paidSum.toFixed(2));
+          r.remaining_amount = Math.max(0, Number((ord.total - paidSum).toFixed(2)));
+          r.payment_status = allPaid ? "paid" : "partial";
+          r.payment_method = "promptpay";
+          if (allPaid) {
+            r.paid_at = now;
+            r.points_earned = awardPointsIfNeeded(ord, settings);
+          }
+        } else {
+          r.paid_amount = ord.total;
+          r.remaining_amount = 0;
+          r.payment_status = "paid";
+          r.payment_method = "promptpay";
           r.paid_at = now;
           r.points_earned = awardPointsIfNeeded(ord, settings);
         }
       } else {
-        r.paid_amount = ord.total;
-        r.remaining_amount = 0;
-        r.payment_status = "paid";
+        r.payment_status = "pending_verification";
         r.payment_method = "promptpay";
-        r.paid_at = now;
-        r.points_earned = awardPointsIfNeeded(ord, settings);
       }
 
       r.splits_json = JSON.stringify(splits);
@@ -1691,16 +1697,99 @@ function dispatchRoute(method, route, query, body, session) {
     const hydrated = updated ? hydrateOrderRow(updated) : null;
     return {
       order: hydrated,
-      markedPaid: true,
-      fullyPaid: hydrated ? hydrated.payment_status === "paid" : true,
+      slipImagePath: driveUrl || null,
+      markedPaid: manualApprove,
+      fullyPaid: hydrated ? hydrated.payment_status === "paid" : false,
       verification: {
-        provider: manualApprove ? "manual" : (settings.slip_provider || "google-drive"),
-        verified: true,
-        status: manualApprove ? "manual_approved" : "verified",
+        provider: "manual",
+        verified: manualApprove,
+        status: manualApprove ? "manual_approved" : "pending",
         message: verifyMsg,
-        reference: "PP-" + Date.now(),
+        transRef: "SLIP-" + orderId,
+        amount: hydrated ? hydrated.total : 0,
       },
     };
+  }
+
+  if (route === "/api/payments/verify-slip" && method === "PATCH") {
+    const deny = requireRole(session, ["admin", "cashier"]);
+    if (deny) return deny;
+    const paymentId = Number(body.paymentId);
+    const action = body.action === "reject" ? "reject" : "approve";
+    const now = bkkNow();
+    const allOrders = readRows(SHEET_NAMES.ORDERS);
+    let targetOrderId = null;
+    for (let i = 0; i < allOrders.length; i++) {
+      const ord = hydrateOrderRow(allOrders[i]);
+      if (ord.__payments.some(function (p) { return Number(p.id) === paymentId; })) {
+        targetOrderId = Number(allOrders[i].id);
+        break;
+      }
+    }
+    if (!targetOrderId) return { __status: 404, error: "ไม่พบรายการสลิปนี้" };
+
+    let tableToSync = null;
+    writeRowById(SHEET_NAMES.ORDERS, targetOrderId, function (r) {
+      const ord = hydrateOrderRow(r);
+      const splits = ord.splits;
+      const payments = ord.__payments;
+      let pay = null;
+      for (let i = 0; i < payments.length; i++) {
+        if (Number(payments[i].id) === paymentId) {
+          pay = payments[i];
+          break;
+        }
+      }
+      if (!pay) return r;
+      if (action === "approve") {
+        pay.verification_status = "manual_approved";
+        pay.verification_message = "อนุมัติสลิปโดยพนักงานหน้าร้าน";
+        pay.verified_amount = pay.amount;
+        pay.verified_at = now;
+        if (pay.split_id && splits.length > 0) {
+          for (let j = 0; j < splits.length; j++) {
+            if (Number(splits[j].id) === Number(pay.split_id)) {
+              splits[j].status = "paid";
+              splits[j].paid_at = now;
+            }
+          }
+          const paidSum = splits.filter(function (s) { return s.status === "paid"; })
+            .reduce(function (sum, s) { return sum + Number(s.amount); }, 0);
+          const allPaid = splits.every(function (s) { return s.status === "paid"; });
+          r.paid_amount = Number(paidSum.toFixed(2));
+          r.remaining_amount = Math.max(0, Number((ord.total - paidSum).toFixed(2)));
+          r.payment_status = allPaid ? "paid" : "partial";
+          if (allPaid) {
+            r.paid_at = now;
+            r.points_earned = awardPointsIfNeeded(ord, settings);
+          }
+        } else {
+          r.paid_amount = ord.total;
+          r.remaining_amount = 0;
+          r.payment_status = "paid";
+          r.payment_method = "promptpay";
+          r.paid_at = now;
+          r.points_earned = awardPointsIfNeeded(ord, settings);
+        }
+      } else {
+        pay.verification_status = "failed";
+        pay.verification_message = "ปฏิเสธสลิปโดยพนักงาน กรุณาตรวจสอบและแนบใหม่";
+        if (pay.split_id && splits.length > 0) {
+          for (let j = 0; j < splits.length; j++) {
+            if (Number(splits[j].id) === Number(pay.split_id)) {
+              splits[j].status = "unpaid";
+            }
+          }
+        }
+        r.payment_status = "unpaid";
+      }
+      r.splits_json = JSON.stringify(splits);
+      r.payments_json = JSON.stringify(payments);
+      tableToSync = r.table_code;
+      return r;
+    });
+    if (tableToSync) syncTableOccupancy(tableToSync);
+    return { ok: true };
   }
 
   // 13. Reports

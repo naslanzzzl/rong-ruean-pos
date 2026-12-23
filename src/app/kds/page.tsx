@@ -68,6 +68,7 @@ export default function KdsPage() {
     const requirePrepay = (settings?.online_require_prepay ?? 1) === 1;
     const active = orders.filter((ord) => {
       if (!["pending", "preparing", "ready"].includes(ord.status)) return false;
+      if (ord.payment_status === "pending_verification") return false;
       if (requirePrepay && ord.order_type === "online" && ord.payment_status !== "paid") {
         return false;
       }

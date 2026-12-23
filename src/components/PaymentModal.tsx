@@ -354,12 +354,6 @@ export default function PaymentModal({
   };
 
   const changeAmount = Math.max(0, Number(cashReceived || 0) - currentDueAmount);
-  const providerLabel =
-    settings?.slip_provider === "slipok"
-      ? "SlipOK Live API"
-      : settings?.slip_provider === "easyslip"
-        ? "EasySlip Live API"
-        : "Sandbox Auto-Verify";
 
   const estimatedEarnPoints = Math.floor(
     order.total / Math.max(1, settings?.baht_per_point || 25)
@@ -378,7 +372,9 @@ export default function PaymentModal({
             <div style={{ fontSize: 13, color: "var(--ink-secondary)" }}>
               {order.table_code
                 ? `โต๊ะ ${order.table_code} • ${order.items.length} รายการ`
-                : `กลับบ้าน • ${order.items.length} รายการ`}
+                : order.order_type === "online"
+                  ? `ออเดอร์ออนไลน์ • ${order.items.length} รายการ`
+                  : `กลับบ้าน • ${order.items.length} รายการ`}
               {order.splits.length > 0 &&
                 ` • ชำระแล้ว ฿${order.paid_amount.toFixed(2)} / ฿${order.total.toFixed(2)}`}
             </div>
@@ -983,21 +979,24 @@ export default function PaymentModal({
                     </div>
                   </div>
 
-                  {/* Right: Slip Upload & Auto Verification */}
+                  {/* Right: Slip Upload & Shop Manual Check */}
                   <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                     <div
                       style={{
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
+                        gap: 8,
                       }}
                     >
                       <div style={{ fontWeight: 600, fontSize: 14 }}>
-                        แนบสลิปเพื่อตรวจสอบยอดอัตโนมัติ
+                        {customerMode
+                          ? "แนบสลิปโอนเงินให้ทางร้านตรวจสอบ"
+                          : "แนบสลิป (ไม่บังคับ) & ตรวจสอบยอดโอน"}
                       </div>
                       <span className="badge badge-navy">
                         <ShieldCheck size={12} />
-                        {providerLabel}
+                        ทางร้านตรวจสอบยอด
                       </span>
                     </div>
 
@@ -1026,7 +1025,7 @@ export default function PaymentModal({
                             คลิกเพื่อเลือกรูปสลิปโอนเงิน (.jpg / .png)
                           </div>
                           <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                            ตรวจสอบยอด ฿{currentDueAmount.toFixed(2)} และกันสลิปซ้ำอัตโนมัติ
+                            ยอดโอน ฿{currentDueAmount.toFixed(2)} • ทางร้านตรวจสอบสลิปก่อนส่งเข้าครัว
                           </div>
                         </>
                       )}
@@ -1059,50 +1058,65 @@ export default function PaymentModal({
                           )}
                           <span>{verifyResult.message}</span>
                         </div>
-                        {verifyResult.transRef && (
-                          <div className="mono" style={{ fontSize: 12 }}>
-                            Ref: {verifyResult.transRef}
-                            {verifyResult.senderBank
-                              ? ` • ${verifyResult.senderBank}`
-                              : ""}
-                          </div>
-                        )}
                       </div>
                     )}
 
-                    <button
-                      type="button"
-                      id="verify-slip-btn"
-                      className="btn btn-promptpay btn-lg btn-block"
-                      disabled={!slipFile || verifying}
-                      onClick={() => handleVerifySlip(false)}
-                    >
-                      {verifying ? (
-                        <>
-                          <Loader2 size={17} />
-                          กำลังตรวจสลิป...
-                        </>
-                      ) : (
-                        <>
-                          <ShieldCheck size={17} />
-                          ตรวจสลิป & ยืนยันชำระ
-                          {activeSplit ? ` (${activeSplit.label})` : ""}
-                        </>
-                      )}
-                    </button>
-
-                    {!customerMode && (
+                    {customerMode ? (
                       <button
                         type="button"
-                        id="manual-confirm-promptpay-btn"
-                        className="btn btn-secondary btn-block"
-                        disabled={verifying}
-                        onClick={() => handleVerifySlip(true)}
+                        id="verify-slip-btn"
+                        className="btn btn-promptpay btn-lg btn-block"
+                        disabled={!slipFile || verifying}
+                        onClick={() => handleVerifySlip(false)}
                       >
-                        <CheckCircle2 size={16} />
-                        พนักงานเห็นยอดเข้าแล้ว — ยืนยันรับเงิน
-                        {activeSplit ? ` (${activeSplit.label})` : "ทันที"}
+                        {verifying ? (
+                          <>
+                            <Loader2 size={17} />
+                            กำลังส่งสลิป...
+                          </>
+                        ) : (
+                          <>
+                            <Upload size={17} />
+                            ส่งสลิปให้ทางร้านตรวจสอบ
+                            {activeSplit ? ` (${activeSplit.label})` : ""}
+                          </>
+                        )}
                       </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          id="manual-confirm-promptpay-btn"
+                          className="btn btn-promptpay btn-lg btn-block"
+                          disabled={verifying}
+                          onClick={() => handleVerifySlip(true)}
+                        >
+                          {verifying ? (
+                            <>
+                              <Loader2 size={17} />
+                              กำลังบันทึก...
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 size={17} />
+                              ตรวจสลิป/ยอดเข้าแล้ว — ยืนยันรับเงิน
+                              {activeSplit ? ` (${activeSplit.label})` : ""}
+                            </>
+                          )}
+                        </button>
+                        {slipFile && (
+                          <button
+                            type="button"
+                            id="verify-slip-btn"
+                            className="btn btn-secondary btn-block"
+                            disabled={verifying}
+                            onClick={() => handleVerifySlip(false)}
+                          >
+                            <Upload size={15} />
+                            แนบสลิปรอตรวจสอบ (ยังไม่ส่งเข้าครัว)
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>

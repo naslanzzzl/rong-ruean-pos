@@ -50,6 +50,7 @@ export async function GET(request: Request) {
 
     if (scope === "kds") {
       clauses.push("o.status IN ('pending', 'preparing', 'ready')");
+      clauses.push("o.payment_status != 'pending_verification'");
       if ((settings.online_require_prepay ?? 1) === 1) {
         clauses.push("NOT (o.order_type = 'online' AND o.payment_status != 'paid')");
       }

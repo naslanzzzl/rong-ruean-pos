@@ -947,6 +947,7 @@ export function handleBrowserStoreRequest(
         list = list.filter(
           (o) =>
             ["pending", "preparing", "ready"].includes(o.status) &&
+            o.payment_status !== "pending_verification" &&
             !(requirePrepay && o.order_type === "online" && o.payment_status !== "paid")
         );
       }
@@ -1321,7 +1322,7 @@ export function handleBrowserStoreRequest(
     };
   }
 
-  // Payments: PromptPay Slip Verify
+  // Payments: PromptPay Slip Submit & Manual Review
   if (route === "/api/payments/verify-slip" && method === "POST") {
     const ord = state.orders.find((o) => o.id === Number(body.orderId));
     if (!ord) return { status: 404, data: { error: "ไม่พบบิลนี้" } };
@@ -1330,19 +1331,24 @@ export function handleBrowserStoreRequest(
     const now = bkkTimestamp();
     let amount = ord.remaining_amount > 0 ? ord.remaining_amount : ord.total;
 
+    const slipImagePath = body.fileBase64
+      ? `data:${String(body.mimeType || "image/jpeg")};base64,${String(body.fileBase64)}`
+      : null;
+
     if (splitId && ord.splits.length > 0) {
       const sp = ord.splits.find((s) => s.id === splitId);
       if (sp) {
         amount = sp.amount;
-        sp.status = "paid";
+        sp.status = manualApprove ? "paid" : "pending_verification";
         sp.payment_method = "promptpay";
-        sp.paid_at = now;
+        if (slipImagePath) sp.slip_image_path = slipImagePath;
+        if (manualApprove) sp.paid_at = now;
       }
     }
 
     const msg = manualApprove
-      ? `ยืนยันยอดโอนพร้อมเพย์ ฿${amount.toFixed(2)} เรียบร้อยแล้ว`
-      : `ตรวจสอบสลิปพร้อมเพย์ ฿${amount.toFixed(2)} สำเร็จ`;
+      ? `พนักงานยืนยันยอดโอนพร้อมเพย์ ฿${amount.toFixed(2)} เรียบร้อยแล้ว`
+      : `แนบสลิปเรียบร้อยแล้ว — รอทางร้านตรวจสอบยอดเงิน ฿${amount.toFixed(2)} ก่อนยืนยันและส่งเข้าครัว`;
 
     const rec: PaymentRecord = {
       id: Date.now(),
@@ -1351,36 +1357,42 @@ export function handleBrowserStoreRequest(
       order_no: ord.order_no,
       method: "promptpay",
       amount,
-      slip_ref: `PP-${Date.now()}`,
-      verification_status: manualApprove ? "manual_approved" : "verified",
+      slip_image_path: slipImagePath,
+      slip_ref: `SLIP-${ord.id}-${Date.now()}`,
+      verification_status: manualApprove ? "manual_approved" : "pending",
       verification_message: msg,
-      verified_amount: amount,
+      verified_amount: manualApprove ? amount : null,
       created_at: now,
-      verified_at: now,
+      verified_at: manualApprove ? now : null,
     };
     ord.__payments.push(rec);
     ord.latest_payment = rec;
 
-    if (splitId && ord.splits.length > 0) {
-      const paidSum = ord.splits
-        .filter((s) => s.status === "paid")
-        .reduce((s, x) => s + x.amount, 0);
-      const allPaid = ord.splits.every((s) => s.status === "paid");
-      ord.paid_amount = Number(paidSum.toFixed(2));
-      ord.remaining_amount = Math.max(0, Number((ord.total - paidSum).toFixed(2)));
-      ord.payment_status = allPaid ? "paid" : "partial";
-      ord.payment_method = "promptpay";
-      if (allPaid) {
+    if (manualApprove) {
+      if (splitId && ord.splits.length > 0) {
+        const paidSum = ord.splits
+          .filter((s) => s.status === "paid")
+          .reduce((s, x) => s + x.amount, 0);
+        const allPaid = ord.splits.every((s) => s.status === "paid");
+        ord.paid_amount = Number(paidSum.toFixed(2));
+        ord.remaining_amount = Math.max(0, Number((ord.total - paidSum).toFixed(2)));
+        ord.payment_status = allPaid ? "paid" : "partial";
+        ord.payment_method = "promptpay";
+        if (allPaid) {
+          ord.paid_at = now;
+          awardPointsInStore(state, ord);
+        }
+      } else {
+        ord.paid_amount = ord.total;
+        ord.remaining_amount = 0;
+        ord.payment_status = "paid";
+        ord.payment_method = "promptpay";
         ord.paid_at = now;
         awardPointsInStore(state, ord);
       }
     } else {
-      ord.paid_amount = ord.total;
-      ord.remaining_amount = 0;
-      ord.payment_status = "paid";
+      ord.payment_status = "pending_verification";
       ord.payment_method = "promptpay";
-      ord.paid_at = now;
-      awardPointsInStore(state, ord);
     }
 
     syncTableStatusInStore(state, ord.table_code);
@@ -1389,16 +1401,75 @@ export function handleBrowserStoreRequest(
       status: 200,
       data: {
         order: ord,
-        markedPaid: true,
+        slipImagePath,
+        markedPaid: manualApprove,
         fullyPaid: ord.payment_status === "paid",
         verification: {
-          provider: manualApprove ? "manual" : "mock",
-          verified: true,
-          status: manualApprove ? "manual_approved" : "verified",
+          provider: "manual",
+          verified: manualApprove,
+          status: manualApprove ? "manual_approved" : "pending",
           message: msg,
+          transRef: rec.slip_ref,
+          amount,
         },
       },
     };
+  }
+
+  if (route === "/api/payments/verify-slip" && method === "PATCH") {
+    const paymentId = Number(body.paymentId);
+    const action = body.action === "reject" ? "reject" : "approve";
+    const now = bkkTimestamp();
+    const ord = state.orders.find((o) =>
+      o.__payments.some((p) => p.id === paymentId)
+    );
+    if (!ord) return { status: 404, data: { error: "ไม่พบรายการสลิปนี้" } };
+    const pay = ord.__payments.find((p) => p.id === paymentId);
+    if (!pay) return { status: 404, data: { error: "ไม่พบรายการสลิปนี้" } };
+
+    if (action === "approve") {
+      pay.verification_status = "manual_approved";
+      pay.verification_message = "อนุมัติสลิปโดยพนักงานหน้าร้าน";
+      pay.verified_amount = pay.amount;
+      pay.verified_at = now;
+      if (pay.split_id && ord.splits.length > 0) {
+        const sp = ord.splits.find((s) => s.id === pay.split_id);
+        if (sp) {
+          sp.status = "paid";
+          sp.paid_at = now;
+        }
+        const paidSum = ord.splits
+          .filter((s) => s.status === "paid")
+          .reduce((s, x) => s + x.amount, 0);
+        const allPaid = ord.splits.every((s) => s.status === "paid");
+        ord.paid_amount = Number(paidSum.toFixed(2));
+        ord.remaining_amount = Math.max(0, Number((ord.total - paidSum).toFixed(2)));
+        ord.payment_status = allPaid ? "paid" : "partial";
+        if (allPaid) {
+          ord.paid_at = now;
+          awardPointsInStore(state, ord);
+        }
+      } else {
+        ord.paid_amount = ord.total;
+        ord.remaining_amount = 0;
+        ord.payment_status = "paid";
+        ord.payment_method = "promptpay";
+        ord.paid_at = now;
+        awardPointsInStore(state, ord);
+      }
+    } else {
+      pay.verification_status = "failed";
+      pay.verification_message = "ปฏิเสธสลิปโดยพนักงาน กรุณาตรวจสอบและแนบใหม่";
+      if (pay.split_id && ord.splits.length > 0) {
+        const sp = ord.splits.find((s) => s.id === pay.split_id);
+        if (sp) sp.status = "unpaid";
+      }
+      ord.payment_status = "unpaid";
+    }
+    ord.latest_payment = pay;
+    syncTableStatusInStore(state, ord.table_code);
+    saveStore(state);
+    return { status: 200, data: { ok: true, order: ord } };
   }
 
   // Reports

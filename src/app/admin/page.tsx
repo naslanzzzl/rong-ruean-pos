@@ -3255,133 +3255,14 @@ export default function AdminPage() {
               })()}
             </div>
 
-            <div
-              className="card card-pad"
-              style={{ display: "flex", flexDirection: "column", gap: 14 }}
+            <button
+              type="submit"
+              id="save-settings-btn"
+              className="btn btn-espresso btn-lg"
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <ShieldCheck size={18} color="var(--promptpay-navy)" />
-                <h2 style={{ fontSize: 16, fontWeight: 600 }}>
-                  ตั้งค่าระบบตรวจสลิปอัตโนมัติ (SlipOK / EasySlip)
-                </h2>
-              </div>
-
-              <div className="field">
-                <label>ผู้ให้บริการตรวจสอบสลิป</label>
-                <select
-                  className="select"
-                  value={settings.slip_provider}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      slip_provider: e.target
-                        .value as ShopSettings["slip_provider"],
-                    })
-                  }
-                >
-                  <option value="mock">
-                    Sandbox / โหมดทดสอบ (ตรวจยอด + กันสลิปซ้ำในเครื่องทันที)
-                  </option>
-                  <option value="slipok">
-                    SlipOK API (เชื่อมต่อตรวจสลิปจริงกับธนาคาร)
-                  </option>
-                  <option value="easyslip">
-                    EasySlip API (เชื่อมต่อตรวจสลิปจริงกับธนาคาร)
-                  </option>
-                </select>
-              </div>
-
-              {settings.slip_provider === "slipok" && (
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1.5fr",
-                    gap: 12,
-                  }}
-                >
-                  <div className="field">
-                    <label>SlipOK Branch ID</label>
-                    <input
-                      className="input mono"
-                      value={settings.slipok_branch_id}
-                      onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          slipok_branch_id: e.target.value,
-                        })
-                      }
-                      placeholder="เช่น 12345"
-                    />
-                  </div>
-                  <div className="field">
-                    <label>SlipOK API Key (x-authorization)</label>
-                    <input
-                      type="password"
-                      className="input mono"
-                      value={settings.slipok_api_key}
-                      onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          slipok_api_key: e.target.value,
-                        })
-                      }
-                      placeholder="SLIPOKXXXX..."
-                    />
-                  </div>
-                </div>
-              )}
-
-              {settings.slip_provider === "easyslip" && (
-                <div className="field">
-                  <label>EasySlip Access Token (Bearer)</label>
-                  <input
-                    type="password"
-                    className="input mono"
-                    value={settings.easyslip_api_key}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        easyslip_api_key: e.target.value,
-                      })
-                    }
-                    placeholder="eyJhbGciOi..."
-                  />
-                </div>
-              )}
-
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: 13.5,
-                  cursor: "pointer",
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={Boolean(settings.auto_approve_verified_slip)}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      auto_approve_verified_slip: e.target.checked ? 1 : 0,
-                    })
-                  }
-                />
-                <span>
-                  ปิดบิลและเคลียร์โต๊ะให้อัตโนมัติทันทีเมื่อ API ตรวจสลิปยืนยันยอดถูกต้อง
-                </span>
-              </label>
-
-              <button
-                type="submit"
-                id="save-settings-btn"
-                className="btn btn-espresso btn-lg"
-              >
-                <Save size={16} />
-                บันทึกการตั้งค่าทั้งหมด
-              </button>
-            </div>
+              <Save size={16} />
+              บันทึกการตั้งค่าทั้งหมด
+            </button>
           </div>
 
           {/* Right: PromptPay Account & Live QR Preview */}
