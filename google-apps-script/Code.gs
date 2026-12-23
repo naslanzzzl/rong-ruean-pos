@@ -1202,6 +1202,19 @@ function dispatchRoute(method, route, query, body, session) {
       } else if (query.orderNos) {
         const wanted = String(query.orderNos).split(",").map(function (s) { return s.trim(); }).filter(Boolean);
         list = list.filter(function (o) { return wanted.indexOf(o.order_no) !== -1; });
+      } else if (query.phone) {
+        const digits = String(query.phone).replace(/[^0-9]/g, "");
+        if (digits.length < 9) {
+          list = [];
+        } else {
+          list = list.filter(function (o) {
+            if (o.status === "cancelled") return false;
+            if (o.payment_status !== "paid" && o.payment_status !== "pending_verification") return false;
+            const mDigits = String(o.member_phone || "").replace(/[^0-9]/g, "");
+            const nDigits = String(o.note || "").replace(/[^0-9]/g, "");
+            return mDigits === digits || nDigits.indexOf(digits) !== -1;
+          }).slice(0, 20);
+        }
       } else if (query.scope === "unpaid") {
         list = list.filter(function (o) { return o.payment_status !== "paid" && o.status !== "cancelled"; });
       } else if (query.scope === "kds") {

@@ -20,6 +20,7 @@ export async function GET(request: Request) {
     const scope = searchParams.get("scope") || "all";
     const tableCode = searchParams.get("tableCode");
     const orderNosParam = searchParams.get("orderNos");
+    const phoneParam = (searchParams.get("phone") || "").replace(/[^0-9]/g, "");
     const orderNosList = orderNosParam
       ? orderNosParam
           .split(",")
@@ -28,7 +29,7 @@ export async function GET(request: Request) {
           .slice(0, 30)
       : [];
 
-    if (!tableCode && orderNosList.length === 0) {
+    if (!tableCode && orderNosList.length === 0 && phoneParam.length < 9) {
       const { authorized } = await requireStaffRole(["admin", "cashier", "kitchen"]);
       if (!authorized) {
         return NextResponse.json(
@@ -42,6 +43,7 @@ export async function GET(request: Request) {
       SELECT o.*, t.code as table_code, t.name as table_name
       FROM orders o
       LEFT JOIN dining_tables t ON t.id = o.table_id
+      LEFT JOIN members m ON m.id = o.member_id
     `;
     const params: (string | number)[] = [];
     const clauses: string[] = [];
@@ -71,11 +73,25 @@ export async function GET(request: Request) {
       params.push(...orderNosList);
     }
 
+    if (phoneParam.length >= 9) {
+      clauses.push("o.status != 'cancelled'");
+      clauses.push("o.payment_status IN ('paid', 'pending_verification')");
+      clauses.push(
+        "(REPLACE(REPLACE(COALESCE(m.phone, ''), '-', ''), ' ', '') = ? OR REPLACE(REPLACE(COALESCE(o.note, ''), '-', ''), ' ', '') LIKE ?)"
+      );
+      params.push(phoneParam, `%${phoneParam}%`);
+    }
+
     if (clauses.length > 0) {
       sql += ` WHERE ${clauses.join(" AND ")}`;
     }
 
-    sql += scope === "kds" ? " ORDER BY o.created_at ASC" : " ORDER BY o.id DESC LIMIT 60";
+    sql +=
+      scope === "kds"
+        ? " ORDER BY o.created_at ASC"
+        : phoneParam.length >= 9
+          ? " ORDER BY o.id DESC LIMIT 20"
+          : " ORDER BY o.id DESC LIMIT 60";
 
     const rows = db.prepare(sql).all(...params);
     return NextResponse.json({ orders: hydrateOrders(rows) });

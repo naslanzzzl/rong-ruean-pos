@@ -921,6 +921,23 @@ export function handleBrowserStoreRequest(
             .filter(Boolean)
         );
         list = list.filter((o) => wanted.has(o.order_no));
+      } else if (query.phone) {
+        const digits = String(query.phone).replace(/[^0-9]/g, "");
+        if (digits.length < 9) {
+          list = [];
+        } else {
+          list = list
+            .filter((o) => {
+              if (o.status === "cancelled") return false;
+              if (o.payment_status !== "paid" && o.payment_status !== "pending_verification") {
+                return false;
+              }
+              const mDigits = (o.member_phone || "").replace(/[^0-9]/g, "");
+              const nDigits = (o.note || "").replace(/[^0-9]/g, "");
+              return mDigits === digits || nDigits.includes(digits);
+            })
+            .slice(0, 20);
+        }
       } else if (query.scope === "unpaid") {
         list = list.filter(
           (o) => o.payment_status !== "paid" && o.status !== "cancelled"

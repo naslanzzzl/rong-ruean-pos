@@ -6,9 +6,12 @@ import {
   CheckCircle2,
   Clock,
   Coffee,
+  History,
   Minus,
+  Phone,
   Plus,
   QrCode,
+  Search,
   ShoppingBag,
   Sparkles,
   Store,
@@ -93,6 +96,36 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
   const [onlineAddress, setOnlineAddress] = useState("");
   const [onlineNote, setOnlineNote] = useState("");
   const [onlineError, setOnlineError] = useState<string | null>(null);
+
+  // Phone-based read-only order history lookup (online mode)
+  const [phoneQuery, setPhoneQuery] = useState("");
+  const [phoneHistory, setPhoneHistory] = useState<Order[] | null>(null);
+  const [phoneSearching, setPhoneSearching] = useState(false);
+  const [phoneLookupError, setPhoneLookupError] = useState<string | null>(null);
+
+  const handleSearchPhoneHistory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPhoneLookupError(null);
+    const digits = phoneQuery.replace(/[^0-9]/g, "");
+    if (digits.length < 9) {
+      setPhoneLookupError("กรุณากรอกเบอร์โทรให้ครบอย่างน้อย 9 หลัก");
+      return;
+    }
+    setPhoneSearching(true);
+    try {
+      const res = await fetch(`/api/orders?phone=${encodeURIComponent(digits)}`);
+      const data = await res.json();
+      if (!res.ok) {
+        setPhoneLookupError(data.error || "ค้นหาประวัติไม่สำเร็จ");
+        return;
+      }
+      setPhoneHistory(Array.isArray(data.orders) ? data.orders : []);
+    } catch {
+      setPhoneLookupError("เชื่อมต่อระบบไม่สำเร็จ กรุณาลองใหม่");
+    } finally {
+      setPhoneSearching(false);
+    }
+  };
 
   const [customizing, setCustomizing] = useState<MenuItem | null>(null);
   const [draftOptions, setDraftOptions] = useState<
@@ -797,6 +830,201 @@ function CustomerTableOrderInner({ tableCodeProp }: { tableCodeProp?: string }) 
                   )}
                 </div>
               ))
+            )}
+
+            {/* Phone-based Read-Only Order History Lookup (Online Mode) */}
+            {isOnlineMode && (
+              <div
+                className="card card-pad"
+                id="online-phone-history-card"
+                style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 4 }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <History size={16} color="var(--accent)" />
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>
+                      เช็คประวัติ & ติดตามออเดอร์ด้วยเบอร์โทร
+                    </div>
+                    <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                      แสดงเฉพาะออเดอร์ที่ชำระเงินหรือส่งสลิปแล้ว (โหมดดูประวัติเท่านั้น)
+                    </div>
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={handleSearchPhoneHistory}
+                  style={{ display: "flex", gap: 8 }}
+                >
+                  <div style={{ position: "relative", flex: 1 }}>
+                    <Phone
+                      size={14}
+                      style={{
+                        position: "absolute",
+                        left: 10,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        color: "var(--ink-muted)",
+                      }}
+                    />
+                    <input
+                      id="online-phone-history-input"
+                      className="input mono"
+                      style={{ paddingLeft: 32, width: "100%" }}
+                      placeholder="กรอกเบอร์โทร เช่น 0812345678"
+                      value={phoneQuery}
+                      onChange={(e) => setPhoneQuery(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={phoneSearching}
+                  >
+                    <Search size={14} />
+                    {phoneSearching ? "กำลังค้นหา..." : "ค้นหา"}
+                  </button>
+                </form>
+
+                {phoneLookupError && (
+                  <div style={{ fontSize: 12, color: "var(--crimson)", fontWeight: 500 }}>
+                    {phoneLookupError}
+                  </div>
+                )}
+
+                {phoneHistory !== null && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        fontSize: 12,
+                        color: "var(--ink-muted)",
+                      }}
+                    >
+                      <span>พบประวัติ {phoneHistory.length} รายการ</span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ fontSize: 11.5, padding: "2px 8px" }}
+                        onClick={() => {
+                          setPhoneHistory(null);
+                          setPhoneQuery("");
+                        }}
+                      >
+                        ซ่อนประวัติ
+                      </button>
+                    </div>
+
+                    {phoneHistory.length === 0 ? (
+                      <div
+                        style={{
+                          textAlign: "center",
+                          fontSize: 12.5,
+                          color: "var(--ink-muted)",
+                          padding: "12px 0",
+                        }}
+                      >
+                        ไม่พบประวัติออเดอร์ที่ชำระเงินแล้วสำหรับเบอร์นี้
+                      </div>
+                    ) : (
+                      phoneHistory.map((hist) => (
+                        <div
+                          key={hist.id}
+                          style={{
+                            padding: 12,
+                            borderRadius: 10,
+                            border: "1px solid var(--border-soft)",
+                            background: "var(--bg-subtle)",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 8,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: 8,
+                            }}
+                          >
+                            <div>
+                              <div className="mono" style={{ fontWeight: 700, fontSize: 13 }}>
+                                {hist.order_no}
+                              </div>
+                              <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                                {hist.created_at}
+                              </div>
+                            </div>
+                            <span
+                              className={`badge ${
+                                hist.payment_status === "paid"
+                                  ? "badge-matcha"
+                                  : "badge-navy"
+                              }`}
+                            >
+                              {hist.payment_status === "pending_verification"
+                                ? "รอตรวจสอบสลิป"
+                                : `ชำระแล้ว • ${statusText(hist.status)}`}
+                            </span>
+                          </div>
+
+                          <div
+                            style={{
+                              borderTop: "1px dashed var(--border-soft)",
+                              paddingTop: 6,
+                              display: "grid",
+                              gap: 4,
+                            }}
+                          >
+                            {hist.items.map((it) => (
+                              <div
+                                key={it.id}
+                                style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  fontSize: 12.5,
+                                }}
+                              >
+                                <div>
+                                  <strong>{it.quantity}×</strong> {it.item_name}
+                                  {it.options_summary && (
+                                    <span style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                                      {" "}
+                                      ({it.options_summary})
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="mono">฿{it.item_total.toFixed(0)}</span>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              borderTop: "1px solid var(--border-soft)",
+                              paddingTop: 6,
+                              fontSize: 12.5,
+                            }}
+                          >
+                            <span style={{ color: "var(--ink-muted)" }}>ยอดสุทธิ</span>
+                            <strong className="mono" style={{ color: "var(--accent)" }}>
+                              ฿
+                              {hist.total.toLocaleString("th-TH", {
+                                minimumFractionDigits: 2,
+                              })}
+                            </strong>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}
