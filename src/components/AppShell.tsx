@@ -1,19 +1,24 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Cloud,
   Coffee,
+  ExternalLink,
   LayoutGrid,
   Lock,
   LogOut,
+  Menu,
   MonitorPlay,
   QrCode,
   Settings,
   ShieldAlert,
   Store,
+  UserCheck,
+  X,
 } from "lucide-react";
 import {
   getConfiguredGasUrl,
@@ -43,22 +48,22 @@ const NAV_ITEMS: Array<{
   icon: typeof Store;
   roles: StaffRole[];
 }> = [
-  { href: "/", label: "POS ขายหน้าร้าน", icon: Store, roles: ["admin", "cashier"] },
+  { href: "/", label: "POS", icon: Store, roles: ["admin", "cashier"] },
   {
     href: "/tables",
-    label: "โต๊ะ & QR สั่งอาหาร",
+    label: "โต๊ะ & QR",
     icon: LayoutGrid,
     roles: ["admin", "cashier"],
   },
   {
     href: "/kds",
-    label: "จอครัว & บาร์น้ำ",
+    label: "จอครัว",
     icon: MonitorPlay,
     roles: ["admin", "cashier", "kitchen"],
   },
   {
     href: "/admin",
-    label: "หลังบ้าน & ตั้งค่า",
+    label: "หลังบ้าน",
     icon: Settings,
     roles: ["admin"],
   },
@@ -94,10 +99,16 @@ export default function AppShell({
   const router = useRouter();
   const cleanPathname = useMemo(() => normalizeRoutePath(pathname), [pathname]);
 
+  const [mounted, setMounted] = useState(false);
   const [session, setSession] = useState<ActiveSession | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [brandSettings, setBrandSettings] = useState<Partial<ShopSettings>>({});
   const [gasConnected, setGasConnected] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     const syncGas = () => setGasConnected(Boolean(getConfiguredGasUrl()));
@@ -107,11 +118,11 @@ export default function AppShell({
   }, []);
 
   useEffect(() => {
-    let mounted = true;
+    let mountedFlag = true;
     fetch("/api/auth/login")
       .then((r) => r.json())
       .then((data) => {
-        if (!mounted) return;
+        if (!mountedFlag) return;
         if (!data.session) {
           router.replace(`/login?next=${encodeURIComponent(cleanPathname)}`);
           return;
@@ -126,32 +137,33 @@ export default function AppShell({
         setCheckingAuth(false);
       })
       .catch(() => {
-        if (mounted) {
+        if (mountedFlag) {
           router.replace(`/login?next=${encodeURIComponent(cleanPathname)}`);
         }
       });
     return () => {
-      mounted = false;
+      mountedFlag = false;
     };
   }, [cleanPathname, router]);
 
   useEffect(() => {
     if (!session) return;
-    let mounted = true;
+    let mountedFlag = true;
     fetch("/api/settings")
       .then((r) => r.json())
       .then((d) => {
-        if (mounted && d?.settings) {
+        if (mountedFlag && d?.settings) {
           setBrandSettings(d.settings);
         }
       })
       .catch(() => {});
     return () => {
-      mounted = false;
+      mountedFlag = false;
     };
   }, [session]);
 
   const handleLogout = async () => {
+    setMenuOpen(false);
     await fetch("/api/auth/logout", { method: "POST" });
     router.replace("/login");
   };
@@ -213,55 +225,94 @@ export default function AppShell({
   return (
     <div className="app-shell">
       <header className="topbar">
-        <Link
-          href={session.role === "kitchen" ? "/kds" : "/"}
-          className="brand"
-        >
-          <span
-            className="brand-mark"
-            style={
-              finalLogo
-                ? {
-                    padding: 0,
-                    overflow: "hidden",
-                    background: "#ffffff",
-                    border: "1px solid var(--border-soft)",
-                  }
-                : undefined
-            }
+        <div className="topbar-row-main">
+          <Link
+            href={session.role === "kitchen" ? "/kds" : "/"}
+            className="brand"
           >
-            {finalLogo ? (
-              <img
-                src={finalLogo}
-                alt={finalShopName}
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  objectFit: "cover",
-                  display: "block",
-                }}
-              />
-            ) : (
-              <Coffee size={20} />
-            )}
-          </span>
-          <div style={{ minWidth: 0 }}>
-            <div className="brand-title">{finalShopName}</div>
-            <div
-              className="brand-sub"
-              style={{
-                maxWidth: 190,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
+            <span
+              className="brand-mark"
+              style={
+                finalLogo
+                  ? {
+                      padding: 0,
+                      overflow: "hidden",
+                      background: "#ffffff",
+                      border: "1px solid var(--border-soft)",
+                    }
+                  : undefined
+              }
             >
-              {finalSubtitle}
+              {finalLogo ? (
+                <img
+                  src={finalLogo}
+                  alt={finalShopName}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "cover",
+                    display: "block",
+                  }}
+                />
+              ) : (
+                <Coffee size={20} />
+              )}
+            </span>
+            <div style={{ minWidth: 0 }}>
+              <div className="brand-title">{finalShopName}</div>
+              <div
+                className="brand-sub"
+                style={{
+                  maxWidth: 160,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {finalSubtitle}
+              </div>
             </div>
-          </div>
-        </Link>
+          </Link>
 
-        <nav className="nav-tabs" aria-label="เมนูหลัก">
+          <nav className="nav-tabs nav-tabs-desktop" aria-label="เมนูหลัก">
+            {visibleNav.map((item) => {
+              const Icon = item.icon;
+              const active =
+                item.href === "/"
+                  ? cleanPathname === "/"
+                  : cleanPathname.startsWith(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`nav-tab ${active ? "active" : ""}`}
+                >
+                  <Icon size={15} />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+
+          <div className="topbar-actions">
+            <StaffOrderAlertCenter role={session.role} />
+
+            <button
+              type="button"
+              id="topbar-menu-btn"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setMenuOpen(true)}
+              aria-label="เปิดเมนูเพิ่มเติม"
+              title="เมนูเพิ่มเติม (ข้อมูลพนักงาน, พร้อมเพย์, Google Sheets, สลับ PIN)"
+              style={{ padding: "6px 10px" }}
+            >
+              <Menu size={17} />
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile/Tablet full-visible nav bar (no horizontal scroll!) */}
+        <nav className="nav-tabs-mobile" aria-label="เมนูหลักมือถือ">
           {visibleNav.map((item) => {
             const Icon = item.icon;
             const active =
@@ -272,58 +323,143 @@ export default function AppShell({
               <Link
                 key={item.href}
                 href={item.href}
-                className={`nav-tab ${active ? "active" : ""}`}
+                className={`nav-tab-mobile ${active ? "active" : ""}`}
               >
-                <Icon size={15} />
+                <Icon size={16} />
                 <span>{item.label}</span>
               </Link>
             );
           })}
         </nav>
-
-        <div className="topbar-meta">
-          <StaffOrderAlertCenter role={session.role} />
-
-          {(gasConnected || isStaticPagesBuild()) && (
-            <Link
-              href="/admin"
-              className={`badge ${gasConnected ? "badge-matcha" : "badge-amber"}`}
-              style={{ padding: "5px 9px", fontSize: 11.5, textDecoration: "none" }}
-              title={
-                gasConnected
-                  ? "เชื่อมต่อฐานข้อมูล Google Sheets แล้ว"
-                  : "โหมดจำลองในเบราว์เซอร์ — คลิกเพื่อผูก Google Sheets"
-              }
-            >
-              <Cloud size={12} />
-              <span>{gasConnected ? "Google Sheets" : "รอผูก Sheets"}</span>
-            </Link>
-          )}
-
-          <span className="pp-chip" title="สถานะพร้อมเพย์">
-            <QrCode size={13} />
-            <span>{finalPromptPay}</span>
-          </span>
-
-          <span
-            className="badge badge-sand"
-            style={{ padding: "5px 10px", fontSize: 12 }}
-          >
-            {displayBadgeText}
-          </span>
-
-          <button
-            type="button"
-            id="logout-pin-btn"
-            className="btn btn-secondary btn-sm"
-            onClick={handleLogout}
-            title="ล็อกหน้าจอหรือสลับพนักงาน"
-          >
-            <LogOut size={14} />
-            <span>สลับ PIN</span>
-          </button>
-        </div>
       </header>
+
+      {/* Hamburger Menu Drawer Popup (Portaled to document.body) */}
+      {mounted &&
+        menuOpen &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            style={{ justifyContent: "flex-end", alignItems: "flex-start", padding: 14 }}
+            onClick={() => setMenuOpen(false)}
+          >
+            <div
+              className="modal"
+              style={{
+                maxWidth: 340,
+                width: "100%",
+                margin: 0,
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <Menu size={17} color="var(--accent)" />
+                  <h2 style={{ fontSize: 16 }}>เมนูและสถานะระบบ</h2>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="modal-body" style={{ gap: 12 }}>
+                {/* Staff Info */}
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                    background: "var(--bg-subtle)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                  }}
+                >
+                  <UserCheck size={18} color="var(--accent)" />
+                  <div>
+                    <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                      ผู้ใช้งานปัจจุบัน
+                    </div>
+                    <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+                      {displayBadgeText}
+                    </div>
+                  </div>
+                </div>
+
+                {/* PromptPay Status */}
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                    background: "var(--promptpay-sky)",
+                    color: "var(--promptpay-navy)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    fontSize: 13,
+                    fontWeight: 600,
+                  }}
+                >
+                  <QrCode size={16} />
+                  <span>{finalPromptPay}</span>
+                </div>
+
+                {/* Google Sheets Status */}
+                {(gasConnected || isStaticPagesBuild()) && (
+                  <Link
+                    href="/admin"
+                    onClick={() => setMenuOpen(false)}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: 10,
+                      border: "1px solid var(--border-soft)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      textDecoration: "none",
+                      color: "var(--ink-primary)",
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                      <Cloud size={15} color={gasConnected ? "var(--matcha)" : "var(--amber)"} />
+                      <span>ฐานข้อมูล Cloud</span>
+                    </span>
+                    <span className={`badge ${gasConnected ? "badge-matcha" : "badge-amber"}`}>
+                      {gasConnected ? "Google Sheets" : "รอผูก Sheets"}
+                    </span>
+                  </Link>
+                )}
+
+                {/* Quick Online Store Link */}
+                <Link
+                  href="/order?mode=online"
+                  target="_blank"
+                  onClick={() => setMenuOpen(false)}
+                  className="btn btn-secondary btn-block"
+                  style={{ justifyContent: "space-between" }}
+                >
+                  <span>เปิดหน้าร้านสั่งออนไลน์</span>
+                  <ExternalLink size={14} />
+                </Link>
+
+                {/* Switch PIN / Logout */}
+                <button
+                  type="button"
+                  id="logout-pin-btn"
+                  className="btn btn-danger btn-block"
+                  onClick={handleLogout}
+                >
+                  <LogOut size={15} />
+                  <span>สลับรหัส PIN / ออกจากระบบ</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       <main className="main-container">
         {isRolePermitted ? (
