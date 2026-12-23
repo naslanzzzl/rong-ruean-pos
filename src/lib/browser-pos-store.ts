@@ -1331,8 +1331,11 @@ export function handleBrowserStoreRequest(
     const now = bkkTimestamp();
     let amount = ord.remaining_amount > 0 ? ord.remaining_amount : ord.total;
 
-    const slipImagePath = body.fileBase64
-      ? `data:${String(body.mimeType || "image/jpeg")};base64,${String(body.fileBase64)}`
+    const rawB64 = body.fileBase64 ? String(body.fileBase64).trim() : "";
+    const slipImagePath = rawB64
+      ? rawB64.startsWith("data:")
+        ? rawB64
+        : `data:${String(body.mimeType || "image/jpeg")};base64,${rawB64}`
       : null;
 
     if (splitId && ord.splits.length > 0) {

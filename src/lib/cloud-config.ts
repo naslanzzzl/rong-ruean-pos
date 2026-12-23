@@ -31,6 +31,22 @@ export function resolveAssetUrl(url?: string | null): string {
   return url;
 }
 
+export function normalizeSlipImageUrl(url?: string | null): string {
+  if (!url) return "";
+  let s = String(url).trim();
+  // Repair legacy double-prefixed data URLs (e.g. data:image/jpeg;base64,data:image/jpeg;base64,...)
+  const secondDataIdx = s.indexOf("data:", 5);
+  if (s.startsWith("data:") && secondDataIdx > 0) {
+    s = s.slice(secondDataIdx);
+  }
+  // Convert Google Drive HTML viewer link to direct image thumbnail URL
+  const driveMatch = s.match(/drive\.google\.com\/file\/d\/([^/]+)/);
+  if (driveMatch && driveMatch[1]) {
+    return `https://drive.google.com/thumbnail?id=${driveMatch[1]}&sz=w1200`;
+  }
+  return resolveAssetUrl(s);
+}
+
 export async function loadRepoCloudConfig(): Promise<string> {
   if (repoConfigLoaded) return cachedRepoGasUrl || "";
   repoConfigLoaded = true;

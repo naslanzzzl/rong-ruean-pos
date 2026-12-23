@@ -34,6 +34,7 @@ import {
   compressLogoFileToDataUrl,
   compressMenuImageToDataUrl,
   getConfiguredGasUrl,
+  normalizeSlipImageUrl,
   resolveAssetUrl,
   setConfiguredGasUrl,
 } from "@/lib/cloud-config";
@@ -123,6 +124,13 @@ export default function AdminPage() {
   const [viewingReceiptOrder, setViewingReceiptOrder] = useState<Order | null>(
     null
   );
+  const [viewingSlip, setViewingSlip] = useState<{
+    paymentId: number;
+    orderNo: string;
+    amount: number;
+    url: string;
+    status: string;
+  } | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [pointHistory, setPointHistory] = useState<PointTransaction[]>([]);
   const [staffUsers, setStaffUsers] = useState<StaffUser[]>([]);
@@ -1494,14 +1502,21 @@ export default function AdminPage() {
                             </>
                           )}
                           {p.slip_image_path && (
-                            <a
-                              href={p.slip_image_path}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="btn btn-ghost btn-sm"
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() =>
+                                setViewingSlip({
+                                  paymentId: p.id,
+                                  orderNo: p.order_no,
+                                  amount: p.amount,
+                                  url: normalizeSlipImageUrl(p.slip_image_path),
+                                  status: p.verification_status,
+                                })
+                              }
                             >
                               ดูสลิป
-                            </a>
+                            </button>
                           )}
                           <button
                             type="button"
@@ -3951,6 +3966,86 @@ export default function AdminPage() {
           settings={settings}
           onClose={() => setViewingReceiptOrder(null)}
         />
+      )}
+
+      {viewingSlip && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setViewingSlip(null)}
+        >
+          <div
+            className="modal"
+            style={{ maxWidth: 480 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <h2>สลิปโอนเงิน — {viewingSlip.orderNo}</h2>
+                <div className="mono" style={{ fontSize: 13, color: "var(--ink-muted)" }}>
+                  ยอดโอน ฿
+                  {viewingSlip.amount.toLocaleString("th-TH", {
+                    minimumFractionDigits: 2,
+                  })}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setViewingSlip(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ alignItems: "center", textAlign: "center" }}>
+              <img
+                src={viewingSlip.url}
+                alt={`สลิป ${viewingSlip.orderNo}`}
+                style={{
+                  maxWidth: "100%",
+                  maxHeight: 460,
+                  objectFit: "contain",
+                  borderRadius: 10,
+                  border: "1px solid var(--border-soft)",
+                  background: "#faf7f2",
+                }}
+              />
+            </div>
+            <div className="modal-footer">
+              {viewingSlip.status === "pending" && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-matcha"
+                    onClick={async () => {
+                      await handleSlipReview(viewingSlip.paymentId, "approve");
+                      setViewingSlip(null);
+                    }}
+                  >
+                    <Check size={15} />
+                    อนุมัติยอดโอน & ส่งเข้าครัว
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={async () => {
+                      await handleSlipReview(viewingSlip.paymentId, "reject");
+                      setViewingSlip(null);
+                    }}
+                  >
+                    ปฏิเสธสลิป
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setViewingSlip(null)}
+              >
+                ปิดหน้าต่าง
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </AppShell>
   );

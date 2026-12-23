@@ -557,7 +557,10 @@ function saveSlipToDrive(base64Data, fileName, mimeType) {
     const bytes = Utilities.base64Decode(cleanB64);
     const blob = Utilities.newBlob(bytes, mimeType || "image/jpeg", fileName || ("slip-" + Date.now() + ".jpg"));
     const file = folder.createFile(blob);
-    return file.getUrl();
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (_) {}
+    return "https://drive.google.com/thumbnail?id=" + file.getId() + "&sz=w1200";
   } catch (_) {
     return "";
   }

@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bell,
   Check,
-  ExternalLink,
   Volume2,
   VolumeX,
   X,
+  ZoomIn,
 } from "lucide-react";
+import { normalizeSlipImageUrl } from "@/lib/cloud-config";
 import type { Order, StaffRole } from "@/lib/types";
 
 const SOUND_PREF_KEY = "rr_pos_alert_sound_v1";
@@ -37,8 +38,8 @@ function playCafeChime(kind: "slip" | "order" = "order") {
     const now = ctx.currentTime;
     const notes =
       kind === "slip"
-        ? [880, 1174.66, 1318.51, 1760] // A5 -> D6 -> E6 -> A6 (distinct payment bell)
-        : [783.99, 1046.5, 1318.51]; // G5 -> C6 -> E6 (friendly order chime)
+        ? [880, 1174.66, 1318.51, 1760]
+        : [783.99, 1046.5, 1318.51];
 
     notes.forEach((freq, idx) => {
       const osc = ctx.createOscillator();
@@ -68,8 +69,13 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
   const canApproveSlip = role === "admin" || role === "cashier";
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [pendingOrders, setPendingOrders] = useState<Order[]>([]);
+  const [recentChannelOrders, setRecentChannelOrders] = useState<Order[]>([]);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
-  const [showSlipModal, setShowSlipModal] = useState(false);
+  const [showCenterModal, setShowCenterModal] = useState(false);
+  const [modalTab, setModalTab] = useState<"slips" | "orders">(
+    canApproveSlip ? "slips" : "orders"
+  );
+  const [zoomSlipUrl, setZoomSlipUrl] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<number | null>(null);
 
   const initializedRef = useRef(false);
@@ -123,6 +129,15 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
           o.status !== "cancelled"
       );
       setPendingOrders(pendingSlips);
+
+      const channelOrders = orders
+        .filter(
+          (o) =>
+            o.status !== "cancelled" &&
+            (o.order_type === "online" || Boolean(o.table_code))
+        )
+        .slice(0, 20);
+      setRecentChannelOrders(channelOrders);
 
       if (!initializedRef.current) {
         for (const o of orders) {
@@ -225,29 +240,48 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
     }
   };
 
+  const openPopup = (tab: "slips" | "orders") => {
+    setModalTab(tab);
+    setShowCenterModal(true);
+  };
+
+  const badgeCount = canApproveSlip
+    ? pendingOrders.length
+    : recentChannelOrders.length;
+
   return (
     <>
-      {/* Topbar Controls: Pending Slip Review Badge + Sound Toggle */}
+      {/* Topbar Controls: Notification Popup Button + Sound Toggle */}
       <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-        {canApproveSlip && (
-          <button
-            type="button"
-            id="topbar-pending-slips-btn"
-            className={`btn btn-sm ${
-              pendingOrders.length > 0 ? "btn-promptpay" : "btn-ghost"
-            }`}
-            onClick={() => setShowSlipModal(true)}
-            title="ตรวจสลิปพร้อมเพย์ที่รอร้านอนุมัติก่อนส่งเข้าครัว"
-            style={{ position: "relative" }}
-          >
-            <Bell size={14} />
-            <span>
-              {pendingOrders.length > 0
-                ? `ตรวจสลิป (${pendingOrders.length})`
-                : "สลิปรอตรวจ"}
-            </span>
-          </button>
-        )}
+        <button
+          type="button"
+          id="topbar-pending-slips-btn"
+          className={`btn btn-sm ${
+            pendingOrders.length > 0 && canApproveSlip
+              ? "btn-promptpay"
+              : "btn-secondary"
+          }`}
+          onClick={() =>
+            openPopup(
+              canApproveSlip && pendingOrders.length > 0
+                ? "slips"
+                : canApproveSlip
+                  ? "slips"
+                  : "orders"
+            )
+          }
+          title="เปิดป๊อบอัพแจ้งเตือนออเดอร์และตรวจสลิปพร้อมเพย์"
+          style={{ position: "relative" }}
+        >
+          <Bell size={14} />
+          <span>
+            {canApproveSlip && pendingOrders.length > 0
+              ? `แจ้งเตือน / สลิป (${pendingOrders.length})`
+              : badgeCount > 0
+                ? `แจ้งเตือน (${badgeCount})`
+                : "แจ้งเตือน"}
+          </span>
+        </button>
 
         <button
           type="button"
@@ -268,7 +302,7 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
         </button>
       </div>
 
-      {/* Floating Real-Time Order / Slip Notification Banners */}
+      {/* Floating Real-Time Order / Slip Notification Banners (Click to open Popup) */}
       {alerts.length > 0 && (
         <div
           style={{
@@ -287,6 +321,9 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
             <div
               key={al.id}
               className="card"
+              onClick={() =>
+                openPopup(al.kind === "slip" && canApproveSlip ? "slips" : "orders")
+              }
               style={{
                 padding: "12px 14px",
                 borderLeft: `4px solid ${
@@ -301,6 +338,7 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
                 display: "flex",
                 flexDirection: "column",
                 gap: 6,
+                cursor: "pointer",
               }}
             >
               <div
@@ -311,7 +349,15 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
                   gap: 8,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 13.5 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontWeight: 700,
+                    fontSize: 13.5,
+                  }}
+                >
                   <Bell size={15} color="var(--accent)" />
                   <span>{al.title}</span>
                 </div>
@@ -319,9 +365,10 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
                   type="button"
                   className="btn btn-ghost btn-sm"
                   style={{ padding: 2 }}
-                  onClick={() =>
-                    setAlerts((prev) => prev.filter((x) => x.id !== al.id))
-                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setAlerts((prev) => prev.filter((x) => x.id !== al.id));
+                  }}
                 >
                   <X size={14} />
                 </button>
@@ -329,51 +376,259 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
               <div style={{ fontSize: 12.5, color: "var(--ink-secondary)" }}>
                 {al.detail}
               </div>
-              {al.kind === "slip" && canApproveSlip && (
-                <div>
-                  <button
-                    type="button"
-                    className="btn btn-promptpay btn-sm"
-                    onClick={() => setShowSlipModal(true)}
-                  >
-                    เปิดดูสลิป & อนุมัติส่งเข้าครัว
-                  </button>
-                </div>
-              )}
+              <div style={{ fontSize: 11.5, color: "var(--promptpay-navy)", fontWeight: 600 }}>
+                คลิกเพื่อเปิดป๊อบอัพตรวจสอบ →
+              </div>
             </div>
           ))}
         </div>
       )}
 
-      {/* Pending Slips Review Modal */}
-      {showSlipModal && (
+      {/* Notification & Pending Slips Popup Modal */}
+      {showCenterModal && (
         <div
           className="modal-backdrop"
-          onClick={() => setShowSlipModal(false)}
+          onClick={() => setShowCenterModal(false)}
         >
           <div
             className="modal modal-wide"
-            style={{ maxWidth: 680 }}
+            style={{ maxWidth: 720 }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-header">
               <div>
-                <h2>ตรวจสอบสลิปพร้อมเพย์ก่อนส่งเข้าครัว</h2>
+                <h2>ศูนย์แจ้งเตือนออเดอร์ & ตรวจสอบสลิปพร้อมเพย์</h2>
                 <div style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
-                  เช็คยอดเงินจากรูปสลิปที่ลูกค้าแนบ เมื่อถูกต้องกดอนุมัติแล้วออเดอร์จะส่งเข้าจอครัว KDS ทันที
+                  ตรวจสอบสลิปที่ลูกค้าแนบก่อนอนุมัติส่งเข้าครัว และติดตามออเดอร์จากออนไลน์/โต๊ะ
                 </div>
               </div>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => setShowSlipModal(false)}
+                onClick={() => setShowCenterModal(false)}
               >
                 <X size={18} />
               </button>
             </div>
 
             <div className="modal-body" style={{ gap: 14 }}>
-              {pendingOrders.length === 0 ? (
+              <div className="segmented">
+                {canApproveSlip && (
+                  <button
+                    type="button"
+                    className={modalTab === "slips" ? "active" : ""}
+                    onClick={() => setModalTab("slips")}
+                  >
+                    สลิปรอตรวจสอบ ({pendingOrders.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={modalTab === "orders" ? "active" : ""}
+                  onClick={() => setModalTab("orders")}
+                >
+                  ออเดอร์ออนไลน์ / โต๊ะ ({recentChannelOrders.length})
+                </button>
+              </div>
+
+              {modalTab === "slips" && canApproveSlip ? (
+                pendingOrders.length === 0 ? (
+                  <div
+                    style={{
+                      textAlign: "center",
+                      padding: "28px 16px",
+                      color: "var(--ink-muted)",
+                      fontSize: 14,
+                    }}
+                  >
+                    ไม่มีสลิปพร้อมเพย์ที่รอตรวจสอบในขณะนี้
+                  </div>
+                ) : (
+                  pendingOrders.map((ord) => {
+                    const pay = ord.latest_payment;
+                    const slipUrl = normalizeSlipImageUrl(pay?.slip_image_path);
+                    return (
+                      <div
+                        key={ord.id}
+                        className="card card-pad"
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: slipUrl ? "1fr 200px" : "1fr",
+                          gap: 14,
+                          borderColor: "var(--promptpay-navy)",
+                        }}
+                      >
+                        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              flexWrap: "wrap",
+                              gap: 6,
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                              <span className="mono" style={{ fontWeight: 700, fontSize: 15 }}>
+                                {ord.order_no}
+                              </span>
+                              <span
+                                className={`badge ${
+                                  ord.order_type === "online"
+                                    ? "badge-navy"
+                                    : "badge-amber"
+                                }`}
+                              >
+                                {ord.order_type === "online"
+                                  ? "ออเดอร์ออนไลน์"
+                                  : ord.table_code
+                                    ? `โต๊ะ ${ord.table_code}`
+                                    : "หน้าร้าน"}
+                              </span>
+                            </div>
+                            <span
+                              className="mono"
+                              style={{ fontSize: 11.5, color: "var(--ink-muted)" }}
+                            >
+                              {ord.created_at}
+                            </span>
+                          </div>
+
+                          <div style={{ fontSize: 13, fontWeight: 600 }}>
+                            {ord.customer_name}
+                          </div>
+                          {ord.note && (
+                            <div
+                              style={{
+                                fontSize: 12,
+                                color: "var(--ink-secondary)",
+                                background: "var(--bg-subtle)",
+                                padding: "6px 8px",
+                                borderRadius: 6,
+                              }}
+                            >
+                              {ord.note}
+                            </div>
+                          )}
+
+                          <div
+                            style={{
+                              borderTop: "1px dashed var(--border-soft)",
+                              paddingTop: 6,
+                              display: "grid",
+                              gap: 4,
+                            }}
+                          >
+                            {ord.items.map((it) => (
+                              <div
+                                key={it.id}
+                                style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  fontSize: 12.5,
+                                }}
+                              >
+                                <span>
+                                  <strong>{it.quantity}×</strong> {it.item_name}
+                                  {it.options_summary ? ` (${it.options_summary})` : ""}
+                                </span>
+                                <span className="mono">฿{it.item_total.toFixed(0)}</span>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              borderTop: "1px solid var(--border-soft)",
+                              paddingTop: 8,
+                            }}
+                          >
+                            <span style={{ fontSize: 13, color: "var(--ink-secondary)" }}>
+                              ยอดที่ต้องได้รับ
+                            </span>
+                            <span
+                              className="mono"
+                              style={{
+                                fontWeight: 700,
+                                fontSize: 18,
+                                color: "var(--promptpay-navy)",
+                              }}
+                            >
+                              ฿
+                              {(pay?.amount || ord.total).toLocaleString("th-TH", {
+                                minimumFractionDigits: 2,
+                              })}
+                            </span>
+                          </div>
+
+                          {pay && (
+                            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+                              <button
+                                type="button"
+                                className="btn btn-matcha btn-sm"
+                                style={{ flex: 1 }}
+                                disabled={reviewingId === pay.id}
+                                onClick={() => handleReviewSlip(pay.id, "approve")}
+                              >
+                                <Check size={15} />
+                                {reviewingId === pay.id
+                                  ? "กำลังบันทึก..."
+                                  : "ยอดตรง — อนุมัติ & ส่งเข้าครัว"}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                disabled={reviewingId === pay.id}
+                                onClick={() => handleReviewSlip(pay.id, "reject")}
+                              >
+                                ปฏิเสธสลิป
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {slipUrl && (
+                          <div
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              alignItems: "center",
+                              gap: 6,
+                            }}
+                          >
+                            <img
+                              src={slipUrl}
+                              alt={`สลิป ${ord.order_no}`}
+                              onClick={() => setZoomSlipUrl(slipUrl)}
+                              style={{
+                                width: "100%",
+                                maxHeight: 240,
+                                objectFit: "contain",
+                                borderRadius: 8,
+                                border: "1px solid var(--border-soft)",
+                                background: "#faf7f2",
+                                cursor: "zoom-in",
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ fontSize: 11.5 }}
+                              onClick={() => setZoomSlipUrl(slipUrl)}
+                            >
+                              <ZoomIn size={13} />
+                              ขยายดูสลิปเต็มจอ
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )
+              ) : recentChannelOrders.length === 0 ? (
                 <div
                   style={{
                     textAlign: "center",
@@ -382,188 +637,89 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
                     fontSize: 14,
                   }}
                 >
-                  ไม่มีสลิปพร้อมเพย์ที่รอตรวจสอบในขณะนี้
+                  ยังไม่มีออเดอร์จากออนไลน์หรือโต๊ะที่กำลังดำเนินการ
                 </div>
               ) : (
-                pendingOrders.map((ord) => {
-                  const pay = ord.latest_payment;
-                  const slipUrl = pay?.slip_image_path || "";
-                  return (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  {recentChannelOrders.map((ord) => (
                     <div
                       key={ord.id}
                       className="card card-pad"
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: slipUrl ? "1fr 190px" : "1fr",
-                        gap: 14,
-                        borderColor: "var(--promptpay-navy)",
-                      }}
+                      style={{ display: "flex", flexDirection: "column", gap: 6 }}
                     >
-                      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            flexWrap: "wrap",
-                            gap: 6,
-                          }}
-                        >
-                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            <span className="mono" style={{ fontWeight: 700, fontSize: 15 }}>
-                              {ord.order_no}
-                            </span>
-                            <span
-                              className={`badge ${
-                                ord.order_type === "online"
-                                  ? "badge-navy"
-                                  : "badge-amber"
-                              }`}
-                            >
-                              {ord.order_type === "online"
-                                ? "ออเดอร์ออนไลน์"
-                                : ord.table_code
-                                  ? `โต๊ะ ${ord.table_code}`
-                                  : "หน้าร้าน"}
-                            </span>
-                          </div>
-                          <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
-                            {ord.created_at}
-                          </span>
-                        </div>
-
-                        <div style={{ fontSize: 13, fontWeight: 600 }}>
-                          {ord.customer_name}
-                        </div>
-                        {ord.note && (
-                          <div
-                            style={{
-                              fontSize: 12,
-                              color: "var(--ink-secondary)",
-                              background: "var(--bg-subtle)",
-                              padding: "6px 8px",
-                              borderRadius: 6,
-                            }}
-                          >
-                            {ord.note}
-                          </div>
-                        )}
-
-                        <div
-                          style={{
-                            borderTop: "1px dashed var(--border-soft)",
-                            paddingTop: 6,
-                            display: "grid",
-                            gap: 4,
-                          }}
-                        >
-                          {ord.items.map((it) => (
-                            <div
-                              key={it.id}
-                              style={{
-                                display: "flex",
-                                justifyContent: "space-between",
-                                fontSize: 12.5,
-                              }}
-                            >
-                              <span>
-                                <strong>{it.quantity}×</strong> {it.item_name}
-                                {it.options_summary ? ` (${it.options_summary})` : ""}
-                              </span>
-                              <span className="mono">฿{it.item_total.toFixed(0)}</span>
-                            </div>
-                          ))}
-                        </div>
-
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            borderTop: "1px solid var(--border-soft)",
-                            paddingTop: 8,
-                          }}
-                        >
-                          <span style={{ fontSize: 13, color: "var(--ink-secondary)" }}>
-                            ยอดที่ต้องได้รับ
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: 6,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span className="mono" style={{ fontWeight: 700, fontSize: 14 }}>
+                            {ord.order_no}
                           </span>
                           <span
-                            className="mono"
-                            style={{
-                              fontWeight: 700,
-                              fontSize: 18,
-                              color: "var(--promptpay-navy)",
-                            }}
+                            className={`badge ${
+                              ord.order_type === "online" ? "badge-navy" : "badge-amber"
+                            }`}
                           >
-                            ฿
-                            {(pay?.amount || ord.total).toLocaleString("th-TH", {
-                              minimumFractionDigits: 2,
-                            })}
+                            {ord.order_type === "online"
+                              ? "ออนไลน์"
+                              : `โต๊ะ ${ord.table_code}`}
+                          </span>
+                          <span
+                            className={`badge ${
+                              ord.payment_status === "paid"
+                                ? "badge-matcha"
+                                : ord.payment_status === "pending_verification"
+                                  ? "badge-navy"
+                                  : "badge-sand"
+                            }`}
+                          >
+                            {ord.payment_status === "paid"
+                              ? "ชำระแล้ว"
+                              : ord.payment_status === "pending_verification"
+                                ? "รอตรวจสลิป"
+                                : "รอชำระเงิน"}
                           </span>
                         </div>
-
-                        {pay && (
-                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-                            <button
-                              type="button"
-                              className="btn btn-matcha btn-sm"
-                              style={{ flex: 1 }}
-                              disabled={reviewingId === pay.id}
-                              onClick={() => handleReviewSlip(pay.id, "approve")}
-                            >
-                              <Check size={15} />
-                              {reviewingId === pay.id
-                                ? "กำลังบันทึก..."
-                                : "ยอดตรง — อนุมัติ & ส่งเข้าครัว"}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-sm"
-                              disabled={reviewingId === pay.id}
-                              onClick={() => handleReviewSlip(pay.id, "reject")}
-                            >
-                              ปฏิเสธสลิป
-                            </button>
-                          </div>
+                        <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                          {ord.created_at}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12.5, color: "var(--ink-secondary)" }}>
+                        {ord.customer_name} {ord.note ? `• ${ord.note}` : ""}
+                      </div>
+                      <div style={{ fontSize: 12.5 }}>
+                        {ord.items.map((it) => `${it.quantity}× ${it.item_name}`).join(", ")}
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          paddingTop: 4,
+                          borderTop: "1px dashed var(--border-soft)",
+                        }}
+                      >
+                        <span className="mono" style={{ fontWeight: 700, color: "var(--accent)" }}>
+                          ฿{ord.total.toLocaleString("th-TH", { minimumFractionDigits: 2 })}
+                        </span>
+                        {ord.payment_status === "pending_verification" && canApproveSlip && (
+                          <button
+                            type="button"
+                            className="btn btn-promptpay btn-sm"
+                            onClick={() => setModalTab("slips")}
+                          >
+                            ไปตรวจสลิปนี้ →
+                          </button>
                         )}
                       </div>
-
-                      {slipUrl && (
-                        <div
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            alignItems: "center",
-                            gap: 6,
-                          }}
-                        >
-                          <img
-                            src={slipUrl}
-                            alt={`สลิป ${ord.order_no}`}
-                            style={{
-                              width: "100%",
-                              maxHeight: 240,
-                              objectFit: "contain",
-                              borderRadius: 8,
-                              border: "1px solid var(--border-soft)",
-                              background: "#faf7f2",
-                            }}
-                          />
-                          <a
-                            href={slipUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="btn btn-ghost btn-sm"
-                            style={{ fontSize: 11.5 }}
-                          >
-                            <ExternalLink size={12} />
-                            เปิดดูรูปสลิปเต็ม
-                          </a>
-                        </div>
-                      )}
                     </div>
-                  );
-                })
+                  ))}
+                </div>
               )}
             </div>
 
@@ -571,10 +727,48 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => setShowSlipModal(false)}
+                onClick={() => setShowCenterModal(false)}
               >
                 ปิดหน้าต่าง
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen Zoom Slip Popup */}
+      {zoomSlipUrl && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 1400 }}
+          onClick={() => setZoomSlipUrl(null)}
+        >
+          <div
+            className="modal"
+            style={{ maxWidth: 540 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h2>รูปสลิปโอนเงิน</h2>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setZoomSlipUrl(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ alignItems: "center", textAlign: "center" }}>
+              <img
+                src={zoomSlipUrl}
+                alt="รูปสลิปโอนเงิน"
+                style={{
+                  maxWidth: "100%",
+                  maxHeight: "72vh",
+                  objectFit: "contain",
+                  borderRadius: 10,
+                }}
+              />
             </div>
           </div>
         </div>
