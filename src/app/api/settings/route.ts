@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentStaffSession, requireStaffRole } from "@/lib/auth";
 import { getDb, getSettings } from "@/lib/db";
 import { sanitizePromptPayId } from "@/lib/promptpay";
+import type { ShopSettings } from "@/lib/types";
 
 export async function GET() {
   try {
@@ -42,9 +43,10 @@ export async function PUT(request: Request) {
     const current = getSettings();
     const db = getDb();
 
+    const nextPromptPayType = (body.promptpay_type ?? current.promptpay_type) as ShopSettings["promptpay_type"];
     const nextPromptPayId =
       body.promptpay_id !== undefined
-        ? sanitizePromptPayId(String(body.promptpay_id))
+        ? sanitizePromptPayId(String(body.promptpay_id), nextPromptPayType)
         : current.promptpay_id;
 
     db.prepare(`

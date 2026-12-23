@@ -473,10 +473,15 @@ export function handleBrowserStoreRequest(
       if (!session || session.role !== "admin") {
         return { status: 403, data: { error: "เฉพาะ Admin เท่านั้นที่แก้ไขตั้งค่าได้" } };
       }
+      const nextPpType = (body.promptpay_type ?? state.settings.promptpay_type) as ShopSettings["promptpay_type"];
+      const rawPpId = String(body.promptpay_id ?? state.settings.promptpay_id).trim();
       state.settings = {
         ...state.settings,
         ...(body as Partial<ShopSettings>),
-        promptpay_id: String(body.promptpay_id ?? state.settings.promptpay_id).replace(/[^0-9]/g, ""),
+        promptpay_id:
+          nextPpType === "merchant_qr" || rawPpId.startsWith("000201")
+            ? rawPpId
+            : rawPpId.replace(/[^0-9]/g, ""),
         printer_paper_width: Number(body.printer_paper_width) === 58 ? 58 : 80,
       };
       saveStore(state);

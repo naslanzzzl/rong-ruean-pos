@@ -181,10 +181,14 @@ export default function AppShell({
     logoUrl !== undefined ? logoUrl : brandSettings.logo_url
   );
   const finalPromptPay =
-    promptpayDisplay ||
-    (brandSettings.promptpay_id
-      ? `PromptPay: ${brandSettings.promptpay_id}`
-      : "PromptPay พร้อมใช้งาน");
+    promptpayDisplay && !promptpayDisplay.includes("000201")
+      ? promptpayDisplay
+      : brandSettings.promptpay_id
+        ? brandSettings.promptpay_type === "merchant_qr" ||
+          brandSettings.promptpay_id.startsWith("000201")
+          ? `QR ร้านค้า: ${brandSettings.promptpay_name || "Thai QR Payment"}`
+          : `PromptPay: ${brandSettings.promptpay_id}`
+        : "PromptPay พร้อมใช้งาน";
 
   if (checkingAuth || !session) {
     return (

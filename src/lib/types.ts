@@ -1,5 +1,5 @@
 export type StationType = "bar" | "kitchen";
-export type PromptPayType = "phone" | "national_id" | "ewallet";
+export type PromptPayType = "phone" | "national_id" | "ewallet" | "merchant_qr";
 export type SlipProvider = "mock" | "slipok" | "easyslip";
 export type OrderType = "dine_in" | "takeaway" | "online";
 export type OrderStatus =

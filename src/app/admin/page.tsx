@@ -45,6 +45,7 @@ import {
   renderReceiptCanvas,
 } from "@/lib/escpos-client";
 import { GAS_CODE_SOURCE } from "@/lib/gas-script-source";
+import { decodeMerchantQrFromImageFile } from "@/lib/qr-decoder";
 import type {
   Category,
   Ingredient,
@@ -142,6 +143,8 @@ export default function AdminPage() {
     qrDataUrl: string;
     promptpayDisplay: string;
   } | null>(null);
+  const [previewTestAmount, setPreviewTestAmount] = useState<number>(1);
+  const [decodingMerchantQr, setDecodingMerchantQr] = useState(false);
 
   const [toast, setToast] = useState<string | null>(null);
   const [printerTestPreview, setPrinterTestPreview] = useState<string | null>(
@@ -508,14 +511,18 @@ export default function AdminPage() {
         promptpayId: settings.promptpay_id,
         promptpayType: settings.promptpay_type,
         accountName: settings.promptpay_name,
-        amount: 100,
+        amount: previewTestAmount,
       }),
     })
       .then((r) => r.json())
       .then((data) => {
-        if (active && data.qrDataUrl) setPreviewQr(data);
+        if (!active) return;
+        if (data.qrDataUrl) setPreviewQr(data);
+        else setPreviewQr(null);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setPreviewQr(null);
+      });
     return () => {
       active = false;
     };
@@ -523,7 +530,38 @@ export default function AdminPage() {
     settings?.promptpay_id,
     settings?.promptpay_type,
     settings?.promptpay_name,
+    previewTestAmount,
   ]);
+
+  const handleMerchantQrFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file || !settings) return;
+    setDecodingMerchantQr(true);
+    try {
+      const decoded = await decodeMerchantQrFromImageFile(file);
+      setSettings({
+        ...settings,
+        promptpay_type: "merchant_qr",
+        promptpay_id: decoded.payload,
+        promptpay_name: decoded.merchantName || settings.promptpay_name,
+      });
+      setPreviewTestAmount(1);
+      showToast(
+        decoded.merchantName
+          ? `อ่าน QR ร้านค้า "${decoded.merchantName}" สำเร็จ! ลองสแกนทดสอบ ฿1.00 แล้วกดบันทึกการตั้งค่า`
+          : "อ่าน QR ร้านค้าสำเร็จ! ลองสแกนทดสอบ ฿1.00 แล้วกดบันทึกการตั้งค่า"
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "ไม่สามารถอ่าน QR Code จากรูปนี้ได้"
+      );
+    } finally {
+      setDecodingMerchantQr(false);
+      e.target.value = "";
+    }
+  };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -3310,20 +3348,77 @@ export default function AdminPage() {
                   เลขประจำตัวประชาชน / นิติบุคคล (13 หลัก)
                 </option>
                 <option value="ewallet">e-Wallet ID (15 หลัก)</option>
+                <option value="merchant_qr">
+                  QR ร้านค้า (K SHOP / แม่มณี / ถุงเงิน — ทำ Dynamic QR ล็อกยอด)
+                </option>
               </select>
             </div>
 
-            <div className="field">
-              <label>หมายเลขพร้อมเพย์รับเงิน</label>
-              <input
-                className="input mono"
-                value={settings.promptpay_id}
-                onChange={(e) =>
-                  setSettings({ ...settings, promptpay_id: e.target.value })
-                }
-                placeholder="0812345678"
-              />
-            </div>
+            {settings.promptpay_type === "merchant_qr" ? (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 10,
+                  background: "var(--promptpay-sky)",
+                  border: "1px solid rgba(17, 53, 102, 0.2)",
+                }}
+              >
+                <div style={{ fontSize: 13, fontWeight: 600, color: "var(--promptpay-navy)" }}>
+                  อัปโหลดรูป QR ร้านค้า (เช่น K SHOP / แม่มณี / ถุงเงิน)
+                </div>
+                <p style={{ fontSize: 12, color: "var(--ink-secondary)", lineHeight: 1.45 }}>
+                  ระบบจะอ่านโค้ด EMVCo จากรูป QR ร้านค้าของคุณ แล้วนำไปสร้าง Dynamic QR ที่ล็อกยอดเงินตามบิลให้อัตโนมัติทุกออเดอร์
+                </p>
+                <label
+                  className="btn btn-promptpay btn-sm"
+                  style={{ cursor: "pointer", alignSelf: "flex-start" }}
+                >
+                  <ImagePlus size={15} />
+                  {decodingMerchantQr
+                    ? "กำลังอ่าน QR จากรูป..."
+                    : "เลือกรูป QR ร้านค้า (.jpg / .png)"}
+                  <input
+                    id="merchant-qr-file-input"
+                    type="file"
+                    accept="image/*"
+                    style={{ display: "none" }}
+                    onChange={handleMerchantQrFileChange}
+                    disabled={decodingMerchantQr}
+                  />
+                </label>
+
+                <div className="field">
+                  <label style={{ fontSize: 11.5 }}>
+                    โค้ด EMVCo QR ร้านค้า (ระบบถอดรหัสให้อัตโนมัติ หรือวางเองได้)
+                  </label>
+                  <textarea
+                    className="input mono"
+                    rows={3}
+                    style={{ fontSize: 11 }}
+                    value={settings.promptpay_id}
+                    onChange={(e) =>
+                      setSettings({ ...settings, promptpay_id: e.target.value })
+                    }
+                    placeholder="00020101021130..."
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="field">
+                <label>หมายเลขพร้อมเพย์รับเงิน</label>
+                <input
+                  className="input mono"
+                  value={settings.promptpay_id}
+                  onChange={(e) =>
+                    setSettings({ ...settings, promptpay_id: e.target.value })
+                  }
+                  placeholder="0812345678"
+                />
+              </div>
+            )}
 
             <div className="field">
               <label>ชื่อบัญชีที่แสดงให้ลูกค้าเห็น</label>
@@ -3340,15 +3435,27 @@ export default function AdminPage() {
               <div className="promptpay-banner">
                 <div>
                   <div className="promptpay-banner-title">
-                    ตัวอย่าง QR พร้อมเพย์จริง
+                    ตัวอย่าง Dynamic QR พร้อมเพย์จริง
                   </div>
                   <div className="promptpay-banner-sub">
-                    ทดลองยอด ฿100.00 (สแกนได้กับทุกแอปธนาคารไทย)
+                    ทดลองยอด ฿{previewTestAmount.toFixed(2)} (ลองสแกนด้วยแอปธนาคารเพื่อยืนยัน)
                   </div>
                 </div>
                 <QrCode size={20} />
               </div>
               <div className="promptpay-content">
+                <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+                  {[1, 100].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      className={`pill ${previewTestAmount === amt ? "active" : ""}`}
+                      onClick={() => setPreviewTestAmount(amt)}
+                    >
+                      ทดลอง ฿{amt.toFixed(2)}
+                    </button>
+                  ))}
+                </div>
                 {previewQr ? (
                   <>
                     <img
@@ -3368,7 +3475,9 @@ export default function AdminPage() {
                   </>
                 ) : (
                   <div style={{ padding: 40, color: "var(--ink-muted)" }}>
-                    กรอกหมายเลขพร้อมเพย์เพื่อดูตัวอย่าง QR
+                    {settings.promptpay_type === "merchant_qr"
+                      ? "กรุณาอัปโหลดรูป QR ร้านค้า (K SHOP / แม่มณี) เพื่อสร้างตัวอย่าง Dynamic QR"
+                      : "กรอกหมายเลขพร้อมเพย์เพื่อดูตัวอย่าง QR"}
                   </div>
                 )}
               </div>

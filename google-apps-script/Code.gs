@@ -443,7 +443,12 @@ function saveSettingsMap(updates) {
   const current = readSettingsMap();
   const merged = Object.assign({}, current, updates);
   if (merged.promptpay_id) {
-    merged.promptpay_id = String(merged.promptpay_id).replace(/[^0-9]/g, "");
+    const rawId = String(merged.promptpay_id).trim();
+    if (merged.promptpay_type === "merchant_qr" || rawId.indexOf("000201") === 0) {
+      merged.promptpay_id = rawId;
+    } else {
+      merged.promptpay_id = rawId.replace(/[^0-9]/g, "");
+    }
   }
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.SETTINGS);
   sheet.clearContents();
