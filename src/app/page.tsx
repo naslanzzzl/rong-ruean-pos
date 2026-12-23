@@ -4,8 +4,10 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Award,
+  Check,
   ChefHat,
   Coffee,
+  Eye,
   Minus,
   Pencil,
   Plus,
@@ -23,7 +25,7 @@ import AppShell from "@/components/AppShell";
 import EditOrderModal from "@/components/EditOrderModal";
 import PaymentModal from "@/components/PaymentModal";
 import ReceiptModal from "@/components/ReceiptModal";
-import { resolveAssetUrl } from "@/lib/cloud-config";
+import { normalizeSlipImageUrl, resolveAssetUrl } from "@/lib/cloud-config";
 import type {
   Category,
   DiningTable,
@@ -83,6 +85,8 @@ function PosPageInner() {
   const [checkoutOrder, setCheckoutOrder] = useState<Order | null>(null);
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
+  const [slipDetailOrder, setSlipDetailOrder] = useState<Order | null>(null);
+  const [reviewingSlipId, setReviewingSlipId] = useState<number | null>(null);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -542,7 +546,11 @@ function PosPageInner() {
                       }}
                     >
                       <strong className="mono" style={{ fontSize: 13 }}>
-                        {ord.table_code ? `โต๊ะ ${ord.table_code}` : "กลับบ้าน"}
+                        {ord.table_code
+                          ? `โต๊ะ ${ord.table_code}`
+                          : ord.order_type === "online"
+                            ? "ออนไลน์"
+                            : "กลับบ้าน"}
                       </strong>
                       <span
                         className={`badge ${
@@ -562,7 +570,11 @@ function PosPageInner() {
                     </div>
                     <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
                       {ord.order_no} • {ord.items.length} รายการ
-                      {ord.member_name ? ` • ${ord.member_name}` : ""}
+                      {ord.member_name
+                        ? ` • ${ord.member_name}`
+                        : ord.customer_name && ord.order_type === "online"
+                          ? ` • ${ord.customer_name}`
+                          : ""}
                     </div>
                     <div
                       style={{
@@ -570,6 +582,8 @@ function PosPageInner() {
                         justifyContent: "space-between",
                         alignItems: "center",
                         marginTop: 4,
+                        gap: 6,
+                        flexWrap: "wrap",
                       }}
                     >
                       <div>
@@ -594,7 +608,19 @@ function PosPageInner() {
                           </div>
                         )}
                       </div>
-                      <div style={{ display: "flex", gap: 6 }}>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        {(ord.latest_payment?.slip_image_path ||
+                          ord.payment_status === "pending_verification") && (
+                          <button
+                            type="button"
+                            className="btn btn-matcha btn-sm"
+                            onClick={() => setSlipDetailOrder(ord)}
+                            title="ดูรูปสลิปและรายละเอียดการโอนของลูกค้า"
+                          >
+                            <Eye size={13} />
+                            ดูสลิป
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
@@ -1327,6 +1353,277 @@ function PosPageInner() {
           settings={settings}
           onClose={() => setReceiptOrder(null)}
         />
+      )}
+
+      {/* Customer Slip Detail & Approve Popup Modal on POS */}
+      {slipDetailOrder && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setSlipDetailOrder(null)}
+        >
+          <div
+            className="modal modal-wide"
+            style={{ maxWidth: 660 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <h2>รายละเอียดสลิปโอนเงิน — {slipDetailOrder.order_no}</h2>
+                <div style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
+                  {slipDetailOrder.table_code
+                    ? `โต๊ะ ${slipDetailOrder.table_code}`
+                    : slipDetailOrder.order_type === "online"
+                      ? "ออเดอร์ออนไลน์"
+                      : "หน้าร้าน"}{" "}
+                  • {slipDetailOrder.customer_name} • {slipDetailOrder.created_at}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setSlipDetailOrder(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {(() => {
+              const pay = slipDetailOrder.latest_payment;
+              const slipUrl = normalizeSlipImageUrl(pay?.slip_image_path);
+              return (
+                <>
+                  <div
+                    className="modal-body"
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: slipUrl ? "1fr 240px" : "1fr",
+                      gap: 16,
+                    }}
+                  >
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      {slipDetailOrder.note && (
+                        <div
+                          style={{
+                            fontSize: 12.5,
+                            background: "var(--bg-subtle)",
+                            padding: "8px 10px",
+                            borderRadius: 8,
+                            color: "var(--ink-secondary)",
+                          }}
+                        >
+                          {slipDetailOrder.note}
+                        </div>
+                      )}
+
+                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                        รายการที่สั่ง ({slipDetailOrder.items.length} รายการ)
+                      </div>
+                      <div
+                        style={{
+                          display: "grid",
+                          gap: 6,
+                          borderTop: "1px dashed var(--border-soft)",
+                          paddingTop: 8,
+                        }}
+                      >
+                        {slipDetailOrder.items.map((it) => (
+                          <div
+                            key={it.id}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              fontSize: 13,
+                            }}
+                          >
+                            <div>
+                              <strong>{it.quantity}×</strong> {it.item_name}
+                              {it.options_summary && (
+                                <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                                  {it.options_summary}
+                                </div>
+                              )}
+                              {it.note && (
+                                <div style={{ fontSize: 11.5, color: "var(--accent)" }}>
+                                  หมายเหตุ: {it.note}
+                                </div>
+                              )}
+                            </div>
+                            <span className="mono">฿{it.item_total.toFixed(2)}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          borderTop: "1px solid var(--border-soft)",
+                          paddingTop: 10,
+                          marginTop: 4,
+                        }}
+                      >
+                        <span style={{ fontWeight: 600 }}>ยอดที่ต้องได้รับ</span>
+                        <span
+                          className="mono"
+                          style={{
+                            fontWeight: 700,
+                            fontSize: 19,
+                            color: "var(--promptpay-navy)",
+                          }}
+                        >
+                          ฿
+                          {(pay?.amount || slipDetailOrder.total).toLocaleString(
+                            "th-TH",
+                            { minimumFractionDigits: 2 }
+                          )}
+                        </span>
+                      </div>
+
+                      {pay && (
+                        <div
+                          style={{
+                            fontSize: 12,
+                            color: "var(--ink-secondary)",
+                            background: "var(--bg-subtle)",
+                            padding: "8px 10px",
+                            borderRadius: 8,
+                            display: "grid",
+                            gap: 4,
+                          }}
+                        >
+                          <div>
+                            สถานะสลิป:{" "}
+                            <strong>
+                              {pay.verification_status === "pending"
+                                ? "รอทางร้านตรวจสอบ"
+                                : pay.verification_status === "manual_approved" ||
+                                    pay.verification_status === "verified"
+                                  ? "อนุมัติแล้ว"
+                                  : "ถูกปฏิเสธ"}
+                            </strong>
+                          </div>
+                          <div>เวลาที่ส่งสลิป: {pay.created_at}</div>
+                          {pay.verification_message && (
+                            <div>{pay.verification_message}</div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {slipUrl ? (
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          alignItems: "center",
+                          gap: 8,
+                        }}
+                      >
+                        <img
+                          src={slipUrl}
+                          alt={`สลิป ${slipDetailOrder.order_no}`}
+                          style={{
+                            width: "100%",
+                            maxHeight: 360,
+                            objectFit: "contain",
+                            borderRadius: 10,
+                            border: "1px solid var(--border-soft)",
+                            background: "#faf7f2",
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          padding: 20,
+                          textAlign: "center",
+                          color: "var(--ink-muted)",
+                          fontSize: 13,
+                          border: "1px dashed var(--border-soft)",
+                          borderRadius: 10,
+                        }}
+                      >
+                        ยังไม่มีรูปสลิปแนบในบิลนี้
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="modal-footer">
+                    {pay && pay.verification_status === "pending" && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-matcha"
+                          disabled={reviewingSlipId === pay.id}
+                          onClick={async () => {
+                            setReviewingSlipId(pay.id);
+                            try {
+                              await fetch("/api/payments/verify-slip", {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  paymentId: pay.id,
+                                  action: "approve",
+                                }),
+                              });
+                              showToast(
+                                `อนุมัติสลิปบิล ${slipDetailOrder.order_no} และส่งเข้าครัวแล้ว!`
+                              );
+                              setSlipDetailOrder(null);
+                              await loadAll();
+                            } finally {
+                              setReviewingSlipId(null);
+                            }
+                          }}
+                        >
+                          <Check size={15} />
+                          {reviewingSlipId === pay.id
+                            ? "กำลังบันทึก..."
+                            : "ยอดตรง — อนุมัติ & ส่งเข้าครัว"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          disabled={reviewingSlipId === pay.id}
+                          onClick={async () => {
+                            setReviewingSlipId(pay.id);
+                            try {
+                              await fetch("/api/payments/verify-slip", {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  paymentId: pay.id,
+                                  action: "reject",
+                                }),
+                              });
+                              showToast(
+                                `ปฏิเสธสลิปบิล ${slipDetailOrder.order_no} แล้ว`
+                              );
+                              setSlipDetailOrder(null);
+                              await loadAll();
+                            } finally {
+                              setReviewingSlipId(null);
+                            }
+                          }}
+                        >
+                          ปฏิเสธสลิป
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => setSlipDetailOrder(null)}
+                    >
+                      ปิดหน้าต่าง
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
       )}
     </AppShell>
   );

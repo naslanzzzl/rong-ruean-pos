@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Bell,
   Check,
@@ -67,6 +68,7 @@ function playCafeChime(kind: "slip" | "order" = "order") {
 
 export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
   const canApproveSlip = role === "admin" || role === "cashier";
+  const [mounted, setMounted] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [pendingOrders, setPendingOrders] = useState<Order[]>([]);
   const [recentChannelOrders, setRecentChannelOrders] = useState<Order[]>([]);
@@ -77,6 +79,10 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
   );
   const [zoomSlipUrl, setZoomSlipUrl] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<number | null>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const initializedRef = useRef(false);
   const seenOrderIdsRef = useRef<Set<number>>(new Set());
@@ -302,8 +308,11 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
         </button>
       </div>
 
-      {/* Floating Real-Time Order / Slip Notification Banners (Click to open Popup) */}
-      {alerts.length > 0 && (
+      {mounted &&
+        createPortal(
+          <>
+            {/* Floating Real-Time Order / Slip Notification Banners (Click to open Popup) */}
+            {alerts.length > 0 && (
         <div
           style={{
             position: "fixed",
@@ -773,6 +782,9 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
           </div>
         </div>
       )}
+          </>,
+          document.body
+        )}
     </>
   );
 }
