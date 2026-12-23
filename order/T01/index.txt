@@ -1,0 +1,31 @@
+1:"$Sreact.fragment"
+2:"/rong-ruean-pos/_next/static/chunks/2aazx7d8ztd54.js"
+3:"/rong-ruean-pos/_next/static/chunks/3lmt01ma1t0-i.js"
+4:"/rong-ruean-pos/_next/static/chunks/25xp8_90oeiy2.js"
+5:I[48429,["$2","$3","$4"],"default"]
+6:I[39756,["$2","$3","$4"],"default"]
+7:I[37457,["$2","$3","$4"],"default"]
+d:I[97367,["$2","$3","$4"],"OutletBoundary"]
+e:"$Sreact.suspense"
+10:"ViewportBoundary"
+11:I[97367,["$2","$3","$4"],"$10"]
+13:"MetadataBoundary"
+14:I[97367,["$2","$3","$4"],"$13"]
+16:I[68027,["$2","$3","$4"],"default",1]
+:HL["/rong-ruean-pos/_next/static/chunks/1a3wnwt2fdc14.css","style"]
+:HL["https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Prompt:wght@300;400;500;600;700&display=swap","style"]
+9:X
+b:[["children",{"s":"__PAGE__","h":512,"d":{"r":["$","$1","c",{"children":["$Lc",[["$","script","script-0",{"src":"/rong-ruean-pos/_next/static/chunks/32436pwao-5-t.js","async":true,"nonce":"$undefined"}],["$","script","script-1",{"src":"/rong-ruean-pos/_next/static/chunks/1uer04gwm3ykj.js","async":true,"nonce":"$undefined"}],["$","script","script-2",{"src":"/rong-ruean-pos/_next/static/chunks/3o68hfj4s2xkc.js","async":true,"nonce":"$undefined"}]],["$","$Ld",null,{"children":["$","$e",null,{"name":"Next.MetadataOutlet","children":"$@f"}]}]]}],"p":false,"v":null}}]]
+a:[["children",{"s":{"n":"tableCode","t":"d","k":"T01","s":[]},"h":512,"d":{"r":["$","$1","c",{"children":[null,["$","$L6",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L7",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],"p":false,"v":"$9"},"c":"$Qb"}]]
+8:[["children",{"s":"order","h":512,"d":{"r":["$","$1","c",{"children":[null,["$","$L6",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L7",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],"p":false,"v":"$9"},"c":"$Qa"}]]
+0:{"P":null,"c":["","order","T01",""],"q":"","i":false,"t":{"t":{"s":"","h":528,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/rong-ruean-pos/_next/static/chunks/1a3wnwt2fdc14.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}],["$","script","script-0",{"src":"/rong-ruean-pos/_next/static/chunks/2aazx7d8ztd54.js","async":true,"nonce":"$undefined"}],["$","script","script-1",{"src":"/rong-ruean-pos/_next/static/chunks/3lmt01ma1t0-i.js","async":true,"nonce":"$undefined"}],["$","script","script-2",{"src":"/rong-ruean-pos/_next/static/chunks/25xp8_90oeiy2.js","async":true,"nonce":"$undefined"}]],["$","html",null,{"lang":"th","children":[["$","head",null,{"children":[["$","link",null,{"rel":"preconnect","href":"https://fonts.googleapis.com"}],["$","link",null,{"rel":"preconnect","href":"https://fonts.gstatic.com","crossOrigin":"anonymous"}],["$","link",null,{"rel":"stylesheet","href":"https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Prompt:wght@300;400;500;600;700&display=swap"}]]}],["$","body",null,{"children":[["$","$L5",null,{}],["$","$L6",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L7",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]]}]]}]]}],"p":false,"v":null},"c":"$Q8"},"h":{"r":["$","$1","h",{"children":[null,["$","$L11",null,{"children":"$L12"}],["$","$L14",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$e",null,{"name":"Next.Metadata","children":"$L15"}]}],null]}],null]}],"p":false,"v":null}},"m":"$undefined","G":["$16",[["$","link","0",{"rel":"stylesheet","href":"/rong-ruean-pos/_next/static/chunks/1a3wnwt2fdc14.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","p":"$undefined","d":"$undefined","b":"z_b2eXm9xb8xaxRktYW5B"}
+17:"/rong-ruean-pos/_next/static/chunks/32436pwao-5-t.js"
+18:"/rong-ruean-pos/_next/static/chunks/1uer04gwm3ykj.js"
+19:"/rong-ruean-pos/_next/static/chunks/3o68hfj4s2xkc.js"
+1a:I[91867,["$2","$3","$4","$17","$18","$19"],"default"]
+9:C
+c:["$","$L1a",null,{"tableCodeProp":"T01"}]
+12:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]
+1b:I[27201,["$2","$3","$4"],"IconMark"]
+f:null
+15:[["$","title","0",{"children":"โรงเรือน POS | ระบบร้านอาหาร คาเฟ่ สมาชิกสะสมแต้ม แยกบิล & พร้อมเพย์"}],["$","meta","1",{"name":"description","content":"ระบบจัดการร้านอาหารและคาเฟ่ โรงเรือน ครบวงจร POS หน้าเคาน์เตอร์ สมาชิกสะสมแต้ม แยกบิลตามคน (Split Bill) พิมพ์ใบเสร็จความร้อน ESC/POS และรับเงิน PromptPay QR ตรวจสลิปอัตโนมัติ"}],["$","link","2",{"rel":"icon","href":"/rong-ruean-pos/favicon.ico?favicon.117ezoe8m31dk.ico","sizes":"48x48","type":"image/x-icon"}],["$","$L1b","3",{}]]
