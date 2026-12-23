@@ -15,8 +15,57 @@ import { buildEscPosReceiptBuffer } from "@/lib/escpos";
 import {
   formatPromptPayDisplay,
   generatePromptPayQrDataUrl,
+  isEmvCoQrPayload,
 } from "@/lib/promptpay";
 import type { Member, Order, PromptPayType, ShopSettings } from "@/lib/types";
+
+const MERCHANT_QR_CACHE_KEY = "rr_pos_merchant_qr_cache_v1";
+
+function saveMerchantQrCache(payload: string, name?: string) {
+  if (typeof window === "undefined") return;
+  try {
+    if (payload && isEmvCoQrPayload(payload)) {
+      window.localStorage.setItem(
+        MERCHANT_QR_CACHE_KEY,
+        JSON.stringify({ payload: payload.trim(), name: name || "" })
+      );
+    } else {
+      window.localStorage.removeItem(MERCHANT_QR_CACHE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function readMerchantQrCache(): { payload: string; name: string } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(MERCHANT_QR_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { payload?: string; name?: string };
+    if (parsed?.payload && isEmvCoQrPayload(parsed.payload)) {
+      return { payload: parsed.payload, name: parsed.name || "" };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function healSettingsMerchantQr(st: ShopSettings | undefined): ShopSettings | undefined {
+  if (!st) return st;
+  if (st.promptpay_type === "merchant_qr" && !isEmvCoQrPayload(String(st.promptpay_id || ""))) {
+    const cached = readMerchantQrCache();
+    if (cached) {
+      return {
+        ...st,
+        promptpay_id: cached.payload,
+        promptpay_name: st.promptpay_name || cached.name,
+      };
+    }
+  }
+  return st;
+}
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -315,11 +364,21 @@ function installFetchBridge() {
             {},
             {}
           );
-          const st = sRes.data.settings as ShopSettings | undefined;
+          const st = healSettingsMerchantQr(
+            sRes.data.settings as ShopSettings | undefined
+          );
           if (st) {
             promptpayId = st.promptpay_id;
             promptpayType = st.promptpay_type;
             accountName = st.promptpay_name;
+          }
+        } else if (
+          promptpayType === "merchant_qr" &&
+          !isEmvCoQrPayload(promptpayId)
+        ) {
+          const cached = readMerchantQrCache();
+          if (cached) {
+            promptpayId = cached.payload;
           }
         }
         const amount =
@@ -435,6 +494,21 @@ function installFetchBridge() {
     }
 
     // 6. Standard Data & Auth Routes -> GAS or Browser Fallback Store
+    if (pathname === "/api/settings" && method === "PUT") {
+      if (
+        body.promptpay_type === "merchant_qr" &&
+        typeof body.promptpay_id === "string" &&
+        isEmvCoQrPayload(body.promptpay_id)
+      ) {
+        saveMerchantQrCache(
+          body.promptpay_id,
+          typeof body.promptpay_name === "string" ? body.promptpay_name : ""
+        );
+      } else if (body.promptpay_type && body.promptpay_type !== "merchant_qr") {
+        saveMerchantQrCache("");
+      }
+    }
+
     const { status, data } = await callBackendJson(
       origFetch,
       gasUrl,
@@ -443,6 +517,10 @@ function installFetchBridge() {
       query,
       body
     );
+
+    if (pathname === "/api/settings" && data.settings) {
+      data.settings = healSettingsMerchantQr(data.settings as ShopSettings);
+    }
 
     // Normalize relative menu images under GitHub Pages basePath
     if (pathname === "/api/menu" && Array.isArray(data.items)) {

@@ -130,7 +130,16 @@ export default function PaymentModal({
         const res = await fetch("/api/promptpay/qr", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ amount: currentDueAmount }),
+          body: JSON.stringify({
+            amount: currentDueAmount,
+            ...(settings?.promptpay_id
+              ? {
+                  promptpayId: settings.promptpay_id,
+                  promptpayType: settings.promptpay_type,
+                  accountName: settings.promptpay_name,
+                }
+              : {}),
+          }),
         });
         const data = await res.json();
         if (active && res.ok) {
@@ -144,7 +153,12 @@ export default function PaymentModal({
     return () => {
       active = false;
     };
-  }, [currentDueAmount]);
+  }, [
+    currentDueAmount,
+    settings?.promptpay_id,
+    settings?.promptpay_type,
+    settings?.promptpay_name,
+  ]);
 
   const syncUpdatedOrder = (nextOrd: Order, fullyPaid?: boolean) => {
     setOrder(nextOrd);
