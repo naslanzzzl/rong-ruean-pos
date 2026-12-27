@@ -53,6 +53,7 @@ import {
   hasPermission,
 } from "@/lib/permissions";
 import { decodeMerchantQrFromImageFile } from "@/lib/qr-decoder";
+import { normalizeThaiPhone } from "@/lib/phone";
 import type {
   Category,
   Ingredient,
@@ -2235,7 +2236,7 @@ export default function AdminPage() {
                             className="mono"
                             style={{ fontSize: 12, color: "var(--ink-muted)" }}
                           >
-                            {mem.phone} • มา {mem.visit_count} ครั้ง
+                            {normalizeThaiPhone(mem.phone)} • มา {mem.visit_count} ครั้ง
                           </div>
                         </td>
                         <td>
@@ -2331,7 +2332,7 @@ export default function AdminPage() {
                     >
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontWeight: 600 }}>
-                          {pt.member_name} ({pt.member_phone})
+                          {pt.member_name} ({normalizeThaiPhone(pt.member_phone)})
                         </div>
                         <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
                           {pt.note}

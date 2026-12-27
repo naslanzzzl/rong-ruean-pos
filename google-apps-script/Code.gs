@@ -117,6 +117,21 @@ function isPointExpiredGas(createdAt) {
   return exp < todayBkk;
 }
 
+function normalizeThaiPhoneGas(val) {
+  if (val === null || val === undefined) return "";
+  const digits = String(val).replace(/[^0-9]/g, "");
+  if (!digits) return "";
+  if (digits.charAt(0) === "0") return digits;
+  if (digits.length === 9 && /^[689]/.test(digits)) return "0" + digits;
+  if (digits.length === 8 && /^[2-7]/.test(digits)) return "0" + digits;
+  return digits;
+}
+
+function phoneForSheetGas(val) {
+  const normalized = normalizeThaiPhoneGas(val);
+  return normalized ? ("'" + normalized) : "";
+}
+
 function getAuthSecret() {
   const props = PropertiesService.getScriptProperties();
   let secret = props.getProperty("POS_AUTH_SECRET");
@@ -591,7 +606,7 @@ function hydrateOrderRow(r) {
     customer_name: String(r.customer_name || "ลูกค้าหน้าร้าน"),
     member_id: r.member_id ? Number(r.member_id) : null,
     member_name: r.member_name ? String(r.member_name) : null,
-    member_phone: r.member_phone ? String(r.member_phone) : null,
+    member_phone: r.member_phone ? normalizeThaiPhoneGas(r.member_phone) : null,
     status: String(r.status || "pending"),
     payment_status: String(r.payment_status || "unpaid"),
     payment_method: r.payment_method ? String(r.payment_method) : null,
@@ -647,7 +662,7 @@ function awardPointsIfNeeded(orderObj, settings) {
     m.tier = totalSpent >= 5000 ? "VIP" : totalSpent >= 2000 ? "Gold" : "Member";
     m.last_visit_at = now;
     memberName = String(m.name || "");
-    memberPhone = String(m.phone || "");
+    memberPhone = normalizeThaiPhoneGas(m.phone || "");
     return m;
   });
   const ptSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.POINTS);
@@ -1449,11 +1464,11 @@ function dispatchRoute(method, route, query, body, session) {
   // 8. Members
   if (route === "/api/members") {
     if (method === "GET") {
-      const phone = String(query.phone || "").replace(/[^0-9]/g, "");
+      const phone = normalizeThaiPhoneGas(query.phone || "");
       const allMembers = readRows(SHEET_NAMES.MEMBERS).map(function (m) {
         return {
           id: Number(m.id),
-          phone: String(m.phone),
+          phone: normalizeThaiPhoneGas(m.phone),
           name: String(m.name),
           tier: String(m.tier || "Member"),
           points: Number(m.points || 0),
@@ -1464,7 +1479,7 @@ function dispatchRoute(method, route, query, body, session) {
         };
       });
       if (phone) {
-        const found = allMembers.filter(function (m) { return m.phone.replace(/[^0-9]/g, "") === phone; })[0] || null;
+        const found = allMembers.filter(function (m) { return normalizeThaiPhoneGas(m.phone) === phone; })[0] || null;
         return { member: found };
       }
       const tx = String(query.history || "") === "1"
@@ -1473,7 +1488,7 @@ function dispatchRoute(method, route, query, body, session) {
               id: Number(p.id),
               member_id: Number(p.member_id),
               member_name: String(p.member_name || ""),
-              member_phone: String(p.member_phone || ""),
+              member_phone: normalizeThaiPhoneGas(p.member_phone || ""),
               order_id: p.order_id ? Number(p.order_id) : null,
               order_no: p.order_no ? String(p.order_no) : null,
               type: String(p.type || "earn"),
@@ -1488,10 +1503,10 @@ function dispatchRoute(method, route, query, body, session) {
       return { members: allMembers, transactions: tx };
     }
     if (method === "POST") {
-      const cleanPhone = String(body.phone || "").replace(/[^0-9]/g, "");
+      const cleanPhone = normalizeThaiPhoneGas(body.phone || "");
       if (cleanPhone.length < 9) return { __status: 400, error: "กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง" };
       const existing = readRows(SHEET_NAMES.MEMBERS).filter(function (m) {
-        return String(m.phone).replace(/[^0-9]/g, "") === cleanPhone;
+        return normalizeThaiPhoneGas(m.phone) === cleanPhone;
       })[0];
       if (existing) return { __status: 400, error: "เบอร์โทรนี้เป็นสมาชิกอยู่แล้ว" };
       const welcome = Math.max(0, Number(body.welcome_points !== undefined ? body.welcome_points : 10));
@@ -1499,11 +1514,11 @@ function dispatchRoute(method, route, query, body, session) {
       const now = bkkNow();
       const name = String(body.name || ("สมาชิก " + cleanPhone.slice(-4)));
       SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.MEMBERS).appendRow([
-        id, cleanPhone, name, "Member", welcome, 0, 0, now, now
+        id, phoneForSheetGas(cleanPhone), name, "Member", welcome, 0, 0, now, now
       ]);
       if (welcome > 0) {
         SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.POINTS).appendRow([
-          nextId(SHEET_NAMES.POINTS), id, name, cleanPhone, "", "", "earn", welcome, "คะแนนต้อนรับสมาชิกใหม่", now
+          nextId(SHEET_NAMES.POINTS), id, name, phoneForSheetGas(cleanPhone), "", "", "earn", welcome, "คะแนนต้อนรับสมาชิกใหม่", now
         ]);
       }
       return {
@@ -1571,14 +1586,14 @@ function dispatchRoute(method, route, query, body, session) {
         const wanted = String(query.orderNos).split(",").map(function (s) { return s.trim(); }).filter(Boolean);
         list = list.filter(function (o) { return wanted.indexOf(o.order_no) !== -1; });
       } else if (query.phone) {
-        const digits = String(query.phone).replace(/[^0-9]/g, "");
+        const digits = normalizeThaiPhoneGas(query.phone);
         if (digits.length < 9) {
           list = [];
         } else {
           list = list.filter(function (o) {
             if (o.status === "cancelled") return false;
             if (o.payment_status !== "paid" && o.payment_status !== "pending_verification") return false;
-            const mDigits = String(o.member_phone || "").replace(/[^0-9]/g, "");
+            const mDigits = normalizeThaiPhoneGas(o.member_phone || "");
             const nDigits = String(o.note || "").replace(/[^0-9]/g, "");
             return mDigits === digits || nDigits.indexOf(digits) !== -1;
           }).slice(0, 20);
@@ -1655,7 +1670,7 @@ function dispatchRoute(method, route, query, body, session) {
         const mRow = readRows(SHEET_NAMES.MEMBERS).filter(function (m) { return Number(m.id) === memberId; })[0];
         if (mRow) {
           memberName = String(mRow.name);
-          memberPhone = String(mRow.phone);
+          memberPhone = normalizeThaiPhoneGas(mRow.phone);
           const availPts = Number(mRow.points || 0);
           pointsRedeemed = Math.min(pointsRedeemed, availPts);
           pointsDiscount = Number((pointsRedeemed * Number(settings.point_value_baht || 1)).toFixed(2));
@@ -1669,7 +1684,7 @@ function dispatchRoute(method, route, query, body, session) {
               return m;
             });
             SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.POINTS).appendRow([
-              nextId(SHEET_NAMES.POINTS), memberId, memberName, memberPhone, id, orderNo,
+              nextId(SHEET_NAMES.POINTS), memberId, memberName, phoneForSheetGas(memberPhone), id, orderNo,
               "redeem", -pointsRedeemed, "แลกส่วนลดบิล " + orderNo, bkkNow()
             ]);
           }
@@ -1805,7 +1820,7 @@ function dispatchRoute(method, route, query, body, session) {
             if (mRow) {
               r.member_id = mId;
               r.member_name = mRow.name;
-              r.member_phone = mRow.phone;
+              r.member_phone = phoneForSheetGas(mRow.phone);
             }
           } else {
             r.member_id = "";
