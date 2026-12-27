@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import {
   Bell,
   Check,
+  Sun,
   Volume2,
   VolumeX,
   X,
@@ -14,6 +15,13 @@ import { normalizeSlipImageUrl } from "@/lib/cloud-config";
 import type { Order, StaffRole } from "@/lib/types";
 
 const SOUND_PREF_KEY = "rr_pos_alert_sound_v1";
+const WAKE_LOCK_PREF_KEY = "rr_pos_wake_lock_v1";
+
+interface WakeLockSentinelLike {
+  released: boolean;
+  release: () => Promise<void>;
+  addEventListener?: (type: string, listener: () => void) => void;
+}
 
 interface AlertItem {
   id: string;
@@ -70,6 +78,8 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
   const canApproveSlip = role === "admin" || role === "cashier";
   const [mounted, setMounted] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [wakeLockEnabled, setWakeLockEnabled] = useState(false);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
   const [pendingOrders, setPendingOrders] = useState<Order[]>([]);
   const [recentChannelOrders, setRecentChannelOrders] = useState<Order[]>([]);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
@@ -80,26 +90,86 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
   const [zoomSlipUrl, setZoomSlipUrl] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<number | null>(null);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const initializedRef = useRef(false);
   const seenOrderIdsRef = useRef<Set<number>>(new Set());
   const seenPendingPaymentIdsRef = useRef<Set<number>>(new Set());
   const soundEnabledRef = useRef(true);
 
   useEffect(() => {
+    setMounted(true);
     try {
-      const saved = window.localStorage.getItem(SOUND_PREF_KEY);
-      if (saved === "0") {
+      const savedSound = window.localStorage.getItem(SOUND_PREF_KEY);
+      if (savedSound === "0") {
         setSoundEnabled(false);
         soundEnabledRef.current = false;
+      }
+      const savedWake = window.localStorage.getItem(WAKE_LOCK_PREF_KEY);
+      if (savedWake === "1") {
+        setWakeLockEnabled(true);
       }
     } catch {
       // ignore
     }
   }, []);
+
+  const acquireWakeLock = useCallback(async () => {
+    if (typeof navigator === "undefined") return;
+    const nav = navigator as unknown as {
+      wakeLock?: { request: (type: "screen") => Promise<WakeLockSentinelLike> };
+    };
+    if (!nav.wakeLock) return;
+    try {
+      const sentinel = await nav.wakeLock.request("screen");
+      wakeLockRef.current = sentinel;
+      setWakeLockActive(true);
+      sentinel.addEventListener?.("release", () => {
+        setWakeLockActive(false);
+      });
+    } catch {
+      setWakeLockActive(false);
+    }
+  }, []);
+
+  const releaseWakeLock = useCallback(async () => {
+    if (wakeLockRef.current) {
+      try {
+        await wakeLockRef.current.release();
+      } catch {
+        // ignore
+      }
+      wakeLockRef.current = null;
+    }
+    setWakeLockActive(false);
+  }, []);
+
+  useEffect(() => {
+    if (!wakeLockEnabled) {
+      void releaseWakeLock();
+      return;
+    }
+    void acquireWakeLock();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && wakeLockEnabled) {
+        void acquireWakeLock();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      void releaseWakeLock();
+    };
+  }, [wakeLockEnabled, acquireWakeLock, releaseWakeLock]);
+
+  const toggleWakeLock = () => {
+    const next = !wakeLockEnabled;
+    setWakeLockEnabled(next);
+    try {
+      window.localStorage.setItem(WAKE_LOCK_PREF_KEY, next ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  };
 
   const toggleSound = () => {
     const next = !soundEnabled;
@@ -305,6 +375,27 @@ export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
           }}
         >
           {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+        </button>
+
+        <button
+          type="button"
+          id="topbar-wakelock-btn"
+          className="btn btn-ghost btn-sm"
+          onClick={toggleWakeLock}
+          title={
+            wakeLockEnabled
+              ? wakeLockActive
+                ? "กันจอดับ: เปิดอยู่ (หน้าจอจะไม่ดับเอง)"
+                : "กันจอดับ: เปิดรอทำงาน"
+              : "กันจอดับ: ปิด (คลิกเพื่อเปิดจอค้างไว้ไม่ให้ดับ)"
+          }
+          style={{
+            padding: "5px 8px",
+            color: wakeLockEnabled ? "var(--matcha)" : "var(--ink-muted)",
+            background: wakeLockEnabled ? "var(--matcha-soft)" : undefined,
+          }}
+        >
+          <Sun size={15} />
         </button>
       </div>
 

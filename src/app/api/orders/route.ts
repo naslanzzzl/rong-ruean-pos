@@ -10,6 +10,10 @@ import {
   hydrateOrders,
   toBkkTimestamp,
 } from "@/lib/db";
+import {
+  formatOrderNotificationText,
+  sendExternalNotifications,
+} from "@/lib/notifier";
 import type { Member, SelectedOption } from "@/lib/types";
 
 export async function GET(request: Request) {
@@ -287,6 +291,17 @@ export async function POST(request: Request) {
     }
 
     const created = getSingleHydratedOrder(orderId);
+    if (
+      created &&
+      (settings.notify_on_order ?? 1) === 1 &&
+      (created.order_type === "online" ||
+        (created.table_code && (created.customer_name || "").includes("QR")))
+    ) {
+      void sendExternalNotifications(
+        settings,
+        formatOrderNotificationText(created, "new_order")
+      ).catch(() => {});
+    }
     return NextResponse.json({ order: created }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

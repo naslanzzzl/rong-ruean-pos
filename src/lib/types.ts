@@ -72,6 +72,11 @@ export interface ShopSettings {
   table_zones?: string[];
   online_order_enabled?: number;
   online_require_prepay?: number;
+  telegram_bot_token?: string;
+  telegram_chat_id?: string;
+  line_channel_access_token?: string;
+  line_target_id?: string;
+  notify_on_order?: number;
 }
 
 export interface Member {

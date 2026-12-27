@@ -312,6 +312,11 @@ function runMigrations(db: DatabaseSync) {
   );
   ensureColumn(db, "settings", "online_order_enabled", "INTEGER NOT NULL DEFAULT 1");
   ensureColumn(db, "settings", "online_require_prepay", "INTEGER NOT NULL DEFAULT 1");
+  ensureColumn(db, "settings", "telegram_bot_token", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "settings", "telegram_chat_id", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "settings", "line_channel_access_token", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "settings", "line_target_id", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "settings", "notify_on_order", "INTEGER NOT NULL DEFAULT 1");
 
   // Dining tables new columns
   ensureColumn(db, "dining_tables", "allow_promptpay", "INTEGER NOT NULL DEFAULT 0");

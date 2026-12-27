@@ -145,6 +145,11 @@ export default function AdminPage() {
   } | null>(null);
   const [previewTestAmount, setPreviewTestAmount] = useState<number>(1);
   const [decodingMerchantQr, setDecodingMerchantQr] = useState(false);
+  const [testingNotify, setTestingNotify] = useState(false);
+  const [notifyTestResult, setNotifyTestResult] = useState<{
+    telegram?: { sent: boolean; message: string };
+    line?: { sent: boolean; message: string };
+  } | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
   const [printerTestPreview, setPrinterTestPreview] = useState<string | null>(
@@ -560,6 +565,34 @@ export default function AdminPage() {
     } finally {
       setDecodingMerchantQr(false);
       e.target.value = "";
+    }
+  };
+
+  const handleTestExternalNotify = async () => {
+    if (!settings) return;
+    setTestingNotify(true);
+    setNotifyTestResult(null);
+    try {
+      const res = await fetch("/api/notifications/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          telegram_bot_token: settings.telegram_bot_token || "",
+          telegram_chat_id: settings.telegram_chat_id || "",
+          line_channel_access_token: settings.line_channel_access_token || "",
+          line_target_id: settings.line_target_id || "",
+        }),
+      });
+      const data = await res.json();
+      if (data.result) {
+        setNotifyTestResult(data.result);
+      } else {
+        showToast(data.error || "ทดสอบส่งแจ้งเตือนไม่สำเร็จ");
+      }
+    } catch {
+      showToast("เชื่อมต่อระบบทดสอบแจ้งเตือนไม่สำเร็จ");
+    } finally {
+      setTestingNotify(false);
     }
   };
 
@@ -3306,6 +3339,200 @@ export default function AdminPage() {
                   </div>
                 );
               })()}
+            </div>
+
+            {/* Telegram & LINE OA 24/7 Push Notification Card */}
+            <div
+              className="card card-pad"
+              id="admin-chat-notify-card"
+              style={{ display: "flex", flexDirection: "column", gap: 14 }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <ShieldCheck size={18} color="var(--matcha)" />
+                <div>
+                  <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+                    แจ้งเตือนออเดอร์ & สลิปเข้ามือถือ 24 ชม. (Telegram / LINE OA)
+                  </h2>
+                  <p style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                    แจ้งเตือนดังแม้ดับหน้าจอหรือปิดเว็บ POS ไว้ (ทำงานผ่าน Google Apps Script อัตโนมัติ)
+                  </p>
+                </div>
+              </div>
+
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  fontSize: 13.5,
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={(settings.notify_on_order ?? 1) === 1}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      notify_on_order: e.target.checked ? 1 : 0,
+                    })
+                  }
+                />
+                <span>
+                  <strong>เปิดแจ้งเตือนอัตโนมัติ</strong> เมื่อมีออเดอร์ออนไลน์, ออเดอร์จากโต๊ะ QR หรือลูกค้าแนบสลิปพร้อมเพย์
+                </span>
+              </label>
+
+              {/* Telegram Bot Section */}
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  background: "var(--bg-subtle)",
+                  border: "1px solid var(--border-soft)",
+                  display: "grid",
+                  gap: 10,
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                  1. Telegram Bot (ฟรีไม่จำกัดข้อความ + ส่งรูปสลิปเข้าแชทได้ทันที)
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div className="field">
+                    <label>Telegram Bot Token</label>
+                    <input
+                      type="password"
+                      className="input mono"
+                      value={settings.telegram_bot_token || ""}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          telegram_bot_token: e.target.value,
+                        })
+                      }
+                      placeholder="123456789:AAH..."
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Telegram Chat ID / Group ID</label>
+                    <input
+                      className="input mono"
+                      value={settings.telegram_chat_id || ""}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          telegram_chat_id: e.target.value,
+                        })
+                      }
+                      placeholder="เช่น 987654321 หรือ -100..."
+                    />
+                  </div>
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                  วิธีตั้งค่า: ทัก <strong>@BotFather</strong> พิมพ์ <code>/newbot</code> เพื่อรับ Token → กด Start บอทตัวเอง → ทัก <strong>@userinfobot</strong> เพื่อดู Chat ID
+                </div>
+              </div>
+
+              {/* LINE OA Section */}
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  background: "var(--bg-subtle)",
+                  border: "1px solid var(--border-soft)",
+                  display: "grid",
+                  gap: 10,
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                  2. LINE OA (LINE Messaging API — ฟรี 300 ข้อความ/เดือน)
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div className="field">
+                    <label>Channel Access Token</label>
+                    <input
+                      type="password"
+                      className="input mono"
+                      value={settings.line_channel_access_token || ""}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          line_channel_access_token: e.target.value,
+                        })
+                      }
+                      placeholder="วาง Long-lived Channel Access Token..."
+                    />
+                  </div>
+                  <div className="field">
+                    <label>LINE User ID / Group ID</label>
+                    <input
+                      className="input mono"
+                      value={settings.line_target_id || ""}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          line_target_id: e.target.value,
+                        })
+                      }
+                      placeholder="Uxxxxxxxxxxxxxxxx..."
+                    />
+                  </div>
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                  วิธีตั้งค่า: เปิด <strong>developers.line.biz</strong> → Messaging API → คัดลอก <strong>Channel access token</strong> และ <strong>Your user ID</strong> (อย่าลืมแอดเพื่อน LINE OA ของร้านตัวเองด้วยนะครับ)
+                </div>
+              </div>
+
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <button
+                  type="button"
+                  id="test-notify-btn"
+                  className="btn btn-secondary btn-sm"
+                  disabled={testingNotify}
+                  onClick={handleTestExternalNotify}
+                >
+                  {testingNotify
+                    ? "กำลังส่งข้อความทดสอบ..."
+                    : "ส่งข้อความทดสอบ (Telegram / LINE OA)"}
+                </button>
+              </div>
+
+              {notifyTestResult && (
+                <div
+                  style={{
+                    padding: 10,
+                    borderRadius: 8,
+                    background: "#faf7f2",
+                    border: "1px solid var(--border-soft)",
+                    fontSize: 12.5,
+                    display: "grid",
+                    gap: 4,
+                  }}
+                >
+                  {notifyTestResult.telegram && (
+                    <div
+                      style={{
+                        color: notifyTestResult.telegram.sent
+                          ? "var(--matcha)"
+                          : "var(--ink-secondary)",
+                      }}
+                    >
+                      <strong>Telegram:</strong> {notifyTestResult.telegram.message}
+                    </div>
+                  )}
+                  {notifyTestResult.line && (
+                    <div
+                      style={{
+                        color: notifyTestResult.line.sent
+                          ? "var(--matcha)"
+                          : "var(--ink-secondary)",
+                      }}
+                    >
+                      <strong>LINE OA:</strong> {notifyTestResult.line.message}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <button

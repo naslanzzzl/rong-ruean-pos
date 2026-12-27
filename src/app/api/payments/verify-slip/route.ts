@@ -12,6 +12,10 @@ import {
   toBkkTimestamp,
 } from "@/lib/db";
 import { generatePromptPayPayload } from "@/lib/promptpay";
+import {
+  formatOrderNotificationText,
+  sendExternalNotifications,
+} from "@/lib/notifier";
 
 const SLIP_DIR = path.join(DATA_DIR, "slips");
 
@@ -237,6 +241,14 @@ export async function POST(request: Request) {
 
     const fullyPaid = finalizeSettlementState(shouldMarkPaid, publicPath, slipRef);
     const order = getSingleHydratedOrder(orderId);
+
+    if (order && !shouldMarkPaid && (settings.notify_on_order ?? 1) === 1) {
+      void sendExternalNotifications(
+        settings,
+        formatOrderNotificationText(order, "slip_uploaded"),
+        publicPath
+      ).catch(() => {});
+    }
 
     return NextResponse.json({
       order,

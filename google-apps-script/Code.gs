@@ -436,6 +436,11 @@ function readSettingsMap() {
     table_zones: String(raw.table_zones || '["ในร้าน","ระเบียงสวน","เคาน์เตอร์บาร์","ห้องส่วนตัว"]'),
     online_order_enabled: Number(raw.online_order_enabled !== undefined ? raw.online_order_enabled : 1),
     online_require_prepay: Number(raw.online_require_prepay !== undefined ? raw.online_require_prepay : 1),
+    telegram_bot_token: String(raw.telegram_bot_token || ""),
+    telegram_chat_id: String(raw.telegram_chat_id || ""),
+    line_channel_access_token: String(raw.line_channel_access_token || ""),
+    line_target_id: String(raw.line_target_id || ""),
+    notify_on_order: Number(raw.notify_on_order !== undefined ? raw.notify_on_order : 1),
   };
 }
 
@@ -571,6 +576,116 @@ function saveSlipToDrive(base64Data, fileName, mimeType) {
   }
 }
 
+function sendExternalNotificationsGas(settings, text, imageUrl) {
+  const result = {
+    telegram: { sent: false, message: "ยังไม่ได้ตั้งค่า Telegram" },
+    line: { sent: false, message: "ยังไม่ได้ตั้งค่า LINE OA" },
+  };
+  const tgToken = String(settings.telegram_bot_token || "").trim();
+  const tgChatId = String(settings.telegram_chat_id || "").trim();
+  const lineToken = String(settings.line_channel_access_token || "").trim();
+  const lineTarget = String(settings.line_target_id || "").trim();
+  const httpsImg = imageUrl && String(imageUrl).indexOf("https://") === 0 ? String(imageUrl) : "";
+
+  if (tgToken && tgChatId) {
+    try {
+      let sentOk = false;
+      if (httpsImg) {
+        const photoRes = UrlFetchApp.fetch("https://api.telegram.org/bot" + tgToken + "/sendPhoto", {
+          method: "post",
+          contentType: "application/json",
+          muteHttpExceptions: true,
+          payload: JSON.stringify({
+            chat_id: tgChatId,
+            photo: httpsImg,
+            caption: String(text).slice(0, 1000),
+          }),
+        });
+        if (photoRes.getResponseCode() >= 200 && photoRes.getResponseCode() < 300) {
+          sentOk = true;
+          result.telegram = { sent: true, message: "ส่งแจ้งเตือนพร้อมรูปเข้า Telegram แล้ว" };
+        }
+      }
+      if (!sentOk) {
+        const msgRes = UrlFetchApp.fetch("https://api.telegram.org/bot" + tgToken + "/sendMessage", {
+          method: "post",
+          contentType: "application/json",
+          muteHttpExceptions: true,
+          payload: JSON.stringify({
+            chat_id: tgChatId,
+            text: String(text),
+          }),
+        });
+        if (msgRes.getResponseCode() >= 200 && msgRes.getResponseCode() < 300) {
+          result.telegram = { sent: true, message: "ส่งแจ้งเตือนเข้า Telegram สำเร็จ" };
+        } else {
+          result.telegram = { sent: false, message: "Telegram Error " + msgRes.getResponseCode() + ": " + msgRes.getContentText().slice(0, 120) };
+        }
+      }
+    } catch (err) {
+      result.telegram = { sent: false, message: String(err) };
+    }
+  }
+
+  if (lineToken && lineTarget) {
+    try {
+      const messages = [{ type: "text", text: String(text) }];
+      if (httpsImg) {
+        messages.push({
+          type: "image",
+          originalContentUrl: httpsImg,
+          previewImageUrl: httpsImg,
+        });
+      }
+      const lineRes = UrlFetchApp.fetch("https://api.line.me/v2/bot/message/push", {
+        method: "post",
+        contentType: "application/json",
+        headers: { Authorization: "Bearer " + lineToken },
+        muteHttpExceptions: true,
+        payload: JSON.stringify({
+          to: lineTarget,
+          messages: messages,
+        }),
+      });
+      if (lineRes.getResponseCode() >= 200 && lineRes.getResponseCode() < 300) {
+        result.line = { sent: true, message: "ส่งแจ้งเตือนเข้า LINE OA สำเร็จ" };
+      } else {
+        result.line = { sent: false, message: "LINE OA Error " + lineRes.getResponseCode() + ": " + lineRes.getContentText().slice(0, 120) };
+      }
+    } catch (err) {
+      result.line = { sent: false, message: String(err) };
+    }
+  }
+
+  return result;
+}
+
+function formatOrderNotificationTextGas(ord, kind) {
+  const source = ord.order_type === "online"
+    ? "ออเดอร์ออนไลน์"
+    : ord.table_code ? ("โต๊ะ " + ord.table_code) : "หน้าร้าน";
+  const header = kind === "slip_uploaded"
+    ? ("💳 มีสลิปพร้อมเพย์รอตรวจสอบ! (" + source + ")")
+    : ("🔔 ออเดอร์ใหม่เข้ามา! (" + source + ")");
+  const lines = [
+    header,
+    "บิล: " + ord.order_no,
+    "ลูกค้า: " + ord.customer_name,
+  ];
+  if (ord.note) lines.push("รายละเอียด: " + ord.note);
+  lines.push("รายการ:");
+  (ord.items || []).forEach(function (it) {
+    const opt = it.options_summary ? (" (" + it.options_summary + ")") : "";
+    const note = it.note ? (" [" + it.note + "]") : "";
+    lines.push("• " + it.quantity + "× " + it.item_name + opt + note);
+  });
+  lines.push("ยอดรวม: ฿" + Number(ord.total || 0).toFixed(2));
+  if (kind === "slip_uploaded") {
+    lines.push("กรุณาเปิดระบบ POS เพื่อตรวจสอบสลิปและกดอนุมัติส่งเข้าครัว");
+  }
+  return lines.join("\n");
+}
+
 // ==================== ROUTER ====================
 function dispatchRoute(method, route, query, body, session) {
   const settings = readSettingsMap();
@@ -672,9 +787,29 @@ function dispatchRoute(method, route, query, body, session) {
         printer_cash_drawer: body.printer_cash_drawer !== undefined ? (body.printer_cash_drawer ? 1 : 0) : settings.printer_cash_drawer,
         online_order_enabled: body.online_order_enabled !== undefined ? (body.online_order_enabled ? 1 : 0) : settings.online_order_enabled,
         online_require_prepay: body.online_require_prepay !== undefined ? (body.online_require_prepay ? 1 : 0) : settings.online_require_prepay,
+        telegram_bot_token: body.telegram_bot_token !== undefined ? String(body.telegram_bot_token).trim() : settings.telegram_bot_token,
+        telegram_chat_id: body.telegram_chat_id !== undefined ? String(body.telegram_chat_id).trim() : settings.telegram_chat_id,
+        line_channel_access_token: body.line_channel_access_token !== undefined ? String(body.line_channel_access_token).trim() : settings.line_channel_access_token,
+        line_target_id: body.line_target_id !== undefined ? String(body.line_target_id).trim() : settings.line_target_id,
+        notify_on_order: body.notify_on_order !== undefined ? (body.notify_on_order ? 1 : 0) : settings.notify_on_order,
       });
       return { settings: updated };
     }
+  }
+
+  // 3b. Test Telegram / LINE OA Push Notifications
+  if (route === "/api/notifications/test" && method === "POST") {
+    const deny = requireRole(session, ["admin"]);
+    if (deny) return deny;
+    const merged = Object.assign({}, settings, {
+      telegram_bot_token: body.telegram_bot_token !== undefined ? String(body.telegram_bot_token).trim() : settings.telegram_bot_token,
+      telegram_chat_id: body.telegram_chat_id !== undefined ? String(body.telegram_chat_id).trim() : settings.telegram_chat_id,
+      line_channel_access_token: body.line_channel_access_token !== undefined ? String(body.line_channel_access_token).trim() : settings.line_channel_access_token,
+      line_target_id: body.line_target_id !== undefined ? String(body.line_target_id).trim() : settings.line_target_id,
+    });
+    const text = "🔔 ทดสอบการแจ้งเตือนจาก " + (merged.shop_name || "โรงเรือน POS") + "\nระบบเชื่อมต่อแจ้งเตือนออเดอร์และสลิปผ่าน Google Apps Script พร้อมใช้งานแล้วครับ!";
+    const result = sendExternalNotificationsGas(merged, text, "");
+    return { ok: true, result: result };
   }
 
   // 4. Staff
@@ -1338,7 +1473,17 @@ function dispatchRoute(method, route, query, body, session) {
       if (tableCode) syncTableOccupancy(tableCode);
 
       const created = readRows(SHEET_NAMES.ORDERS).filter(function (r) { return Number(r.id) === id; })[0];
-      return { order: hydrateOrderRow(created) };
+      const hydratedCreated = hydrateOrderRow(created);
+      if (
+        Number(settings.notify_on_order !== undefined ? settings.notify_on_order : 1) === 1 &&
+        (hydratedCreated.order_type === "online" ||
+          (hydratedCreated.table_code && String(hydratedCreated.customer_name || "").indexOf("QR") !== -1))
+      ) {
+        try {
+          sendExternalNotificationsGas(settings, formatOrderNotificationTextGas(hydratedCreated, "new_order"), "");
+        } catch (_) {}
+      }
+      return { order: hydratedCreated };
     }
   }
 
@@ -1703,6 +1848,19 @@ function dispatchRoute(method, route, query, body, session) {
 
     if (tableToSync) syncTableOccupancy(tableToSync);
     const hydrated = updated ? hydrateOrderRow(updated) : null;
+    if (
+      hydrated &&
+      !manualApprove &&
+      Number(settings.notify_on_order !== undefined ? settings.notify_on_order : 1) === 1
+    ) {
+      try {
+        sendExternalNotificationsGas(
+          settings,
+          formatOrderNotificationTextGas(hydrated, "slip_uploaded"),
+          driveUrl || ""
+        );
+      } catch (_) {}
+    }
     return {
       order: hydrated,
       slipImagePath: driveUrl || null,

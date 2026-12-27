@@ -489,6 +489,28 @@ export function handleBrowserStoreRequest(
     }
   }
 
+  // Test Telegram / LINE OA notification (requires Google Apps Script or Node backend)
+  if (route === "/api/notifications/test" && method === "POST") {
+    return {
+      status: 200,
+      data: {
+        ok: true,
+        result: {
+          telegram: {
+            sent: false,
+            message:
+              "โหมด LocalStorage ในเบราว์เซอร์ไม่สามารถยิงแจ้งเตือนตอนปิดเว็บได้ กรุณาเชื่อมต่อ Google Sheets + Apps Script ในแท็บตั้งค่าเพื่อให้แจ้งเตือนเข้ามือถือ 24 ชม.",
+          },
+          line: {
+            sent: false,
+            message:
+              "ต้องเชื่อมต่อ Google Sheets + Apps Script เพื่อให้แจ้งเตือนเข้า LINE OA ตอนดับจอ/ปิดเว็บได้ครับ",
+          },
+        },
+      },
+    };
+  }
+
   // Staff
   if (route === "/api/staff") {
     if (method === "GET") {

@@ -16,6 +16,8 @@ export async function GET() {
           ...settings,
           slipok_api_key: "",
           easyslip_api_key: "",
+          telegram_bot_token: "",
+          line_channel_access_token: "",
         },
       });
     }
@@ -80,7 +82,12 @@ export async function PUT(request: Request) {
         printer_auto_cut = ?,
         printer_cash_drawer = ?,
         online_order_enabled = ?,
-        online_require_prepay = ?
+        online_require_prepay = ?,
+        telegram_bot_token = ?,
+        telegram_chat_id = ?,
+        line_channel_access_token = ?,
+        line_target_id = ?,
+        notify_on_order = ?
       WHERE id = 1
     `).run(
       body.shop_name ?? current.shop_name,
@@ -132,7 +139,16 @@ export async function PUT(request: Request) {
         ? body.online_require_prepay
           ? 1
           : 0
-        : (current.online_require_prepay ?? 1)
+        : (current.online_require_prepay ?? 1),
+      String(body.telegram_bot_token ?? current.telegram_bot_token ?? "").trim(),
+      String(body.telegram_chat_id ?? current.telegram_chat_id ?? "").trim(),
+      String(body.line_channel_access_token ?? current.line_channel_access_token ?? "").trim(),
+      String(body.line_target_id ?? current.line_target_id ?? "").trim(),
+      body.notify_on_order !== undefined
+        ? body.notify_on_order
+          ? 1
+          : 0
+        : (current.notify_on_order ?? 1)
     );
 
     return NextResponse.json({ settings: getSettings() });
