@@ -720,9 +720,23 @@ export default function AdminPage() {
       if (data.result) {
         setNotifyTestResult(data.result);
       } else {
-        showToast(data.error || "ทดสอบส่งแจ้งเตือนไม่สำเร็จ");
+        const errMsg = String(data.error || "ทดสอบส่งแจ้งเตือนไม่สำเร็จ");
+        const hint =
+          errMsg.includes("ไม่พบ") || res.status === 404
+            ? "Google Apps Script ของร้านยังเป็นเวอร์ชันเก่า กรุณาคัดลอก Code.gs ล่าสุดไปวางแล้วกด Deploy → Manage deployments → New version และกด Run setup() 1 ครั้งเพื่ออนุญาตสิทธิ์ UrlFetchApp"
+            : errMsg;
+        setNotifyTestResult({
+          telegram: { sent: false, message: hint },
+        });
+        showToast(errMsg);
       }
     } catch {
+      setNotifyTestResult({
+        telegram: {
+          sent: false,
+          message: "เชื่อมต่อระบบทดสอบแจ้งเตือนไม่สำเร็จ กรุณาตรวจสอบลิงก์ Google Apps Script และการ Deploy เวอร์ชันล่าสุด",
+        },
+      });
       showToast("เชื่อมต่อระบบทดสอบแจ้งเตือนไม่สำเร็จ");
     } finally {
       setTestingNotify(false);
@@ -3659,7 +3673,8 @@ export default function AdminPage() {
                       style={{
                         color: notifyTestResult.telegram.sent
                           ? "var(--matcha)"
-                          : "var(--ink-secondary)",
+                          : "var(--crimson)",
+                        fontWeight: 500,
                       }}
                     >
                       <strong>Telegram:</strong> {notifyTestResult.telegram.message}
@@ -3670,7 +3685,8 @@ export default function AdminPage() {
                       style={{
                         color: notifyTestResult.line.sent
                           ? "var(--matcha)"
-                          : "var(--ink-secondary)",
+                          : "var(--crimson)",
+                        fontWeight: 500,
                       }}
                     >
                       <strong>LINE OA:</strong> {notifyTestResult.line.message}

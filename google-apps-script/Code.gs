@@ -666,7 +666,8 @@ function sendExternalNotificationsGas(settings, text, imageUrl) {
     telegram: { sent: false, message: "ยังไม่ได้ตั้งค่า Telegram" },
     line: { sent: false, message: "ยังไม่ได้ตั้งค่า LINE OA" },
   };
-  const tgToken = String(settings.telegram_bot_token || "").trim();
+  const rawTgToken = String(settings.telegram_bot_token || "").trim();
+  const tgToken = rawTgToken.indexOf("bot") === 0 ? rawTgToken.slice(3).trim() : rawTgToken;
   const tgChatId = String(settings.telegram_chat_id || "").trim();
   const lineToken = String(settings.line_channel_access_token || "").trim();
   const lineTarget = String(settings.line_target_id || "").trim();
@@ -701,15 +702,30 @@ function sendExternalNotificationsGas(settings, text, imageUrl) {
             text: String(text),
           }),
         });
-        if (msgRes.getResponseCode() >= 200 && msgRes.getResponseCode() < 300) {
+        const code = msgRes.getResponseCode();
+        const bodyTxt = msgRes.getContentText().slice(0, 180);
+        if (code >= 200 && code < 300) {
           result.telegram = { sent: true, message: "ส่งแจ้งเตือนเข้า Telegram สำเร็จ" };
+        } else if (bodyTxt.indexOf("chat not found") !== -1) {
+          result.telegram = { sent: false, message: "ไม่พบแชท (chat not found) — กรุณากด Start บอทตัวเองใน Telegram ก่อน หรือเช็ค Chat ID อีกครั้ง" };
+        } else if (code === 401 || bodyTxt.indexOf("Unauthorized") !== -1) {
+          result.telegram = { sent: false, message: "Bot Token ไม่ถูกต้อง (401 Unauthorized) — กรุณาคัดลอก Token จาก @BotFather ใหม่" };
+        } else if (code === 403) {
+          result.telegram = { sent: false, message: "บอทถูกบล็อกหรือยังไม่ได้กด Start / เพิ่มบอทเข้ากลุ่ม (403)" };
         } else {
-          result.telegram = { sent: false, message: "Telegram Error " + msgRes.getResponseCode() + ": " + msgRes.getContentText().slice(0, 120) };
+          result.telegram = { sent: false, message: "Telegram Error " + code + ": " + bodyTxt };
         }
       }
     } catch (err) {
-      result.telegram = { sent: false, message: String(err) };
+      const errMsg = String(err);
+      if (errMsg.indexOf("UrlFetchApp") !== -1 && errMsg.indexOf("permission") !== -1) {
+        result.telegram = { sent: false, message: "Google Apps Script ยังไม่ได้อนุญาตสิทธิ์ UrlFetchApp — เปิด Apps Script กด Run ฟังก์ชัน setup() 1 ครั้งแล้วกด Allow เพื่ออนุญาตสิทธิ์ครับ" };
+      } else {
+        result.telegram = { sent: false, message: errMsg };
+      }
     }
+  } else if (tgToken || tgChatId) {
+    result.telegram = { sent: false, message: "กรุณากรอกทั้ง Bot Token และ Chat ID ให้ครบทั้ง 2 ช่อง" };
   }
 
   if (lineToken && lineTarget) {
