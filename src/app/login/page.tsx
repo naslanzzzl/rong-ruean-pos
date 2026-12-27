@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Store,
 } from "lucide-react";
+import { canAccessRoute, defaultHomeForSession } from "@/lib/permissions";
 import type { StaffRole } from "@/lib/types";
 
 interface StaffOption {
@@ -44,8 +45,15 @@ function LoginInner() {
           setStaffList(data.staff);
         }
         if (data.session) {
-          const fallback = data.session.role === "kitchen" ? "/kds" : "/";
-          router.replace(nextPath || fallback);
+          const fallback = defaultHomeForSession(data.session);
+          const dest =
+            nextPath &&
+            nextPath.startsWith("/") &&
+            !nextPath.startsWith("/login") &&
+            canAccessRoute(data.session, nextPath)
+              ? nextPath
+              : fallback;
+          router.replace(dest);
         }
       })
       .catch(() => {});
@@ -72,14 +80,11 @@ function LoginInner() {
           return;
         }
 
-        const role: StaffRole = data.user.role;
-        let dest = data.redirectTo || "/";
+        let dest = data.redirectTo || defaultHomeForSession(data.user);
         if (nextPath && nextPath.startsWith("/") && !nextPath.startsWith("/login")) {
-          const canAccessNext =
-            role === "admin" ||
-            (role === "cashier" && !nextPath.startsWith("/admin")) ||
-            (role === "kitchen" && nextPath.startsWith("/kds"));
-          if (canAccessNext) dest = nextPath;
+          if (canAccessRoute(data.user, nextPath)) {
+            dest = nextPath;
+          }
         }
         router.replace(dest);
       } catch {

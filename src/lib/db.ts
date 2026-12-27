@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { hashPin } from "./auth";
+import { normalizePermissions } from "./permissions";
 import type {
   Category,
   DiningTable,
@@ -270,6 +271,8 @@ function initSchema(db: DatabaseSync) {
 }
 
 function runMigrations(db: DatabaseSync) {
+  // Staff custom permissions column
+  ensureColumn(db, "staff_users", "permissions_json", "TEXT NOT NULL DEFAULT ''");
   // Settings new columns
   ensureColumn(db, "settings", "baht_per_point", "REAL NOT NULL DEFAULT 25");
   ensureColumn(db, "settings", "point_value_baht", "REAL NOT NULL DEFAULT 1");
@@ -1133,7 +1136,7 @@ export function getStaffUsers(activeOnly = false): StaffUser[] {
   const db = getDb();
   const rows = db
     .prepare(
-      `SELECT id, name, role, is_active, created_at, last_login_at
+      `SELECT id, name, role, permissions_json, is_active, created_at, last_login_at
        FROM staff_users
        ${activeOnly ? "WHERE is_active = 1" : ""}
        ORDER BY CASE role WHEN 'admin' THEN 1 WHEN 'cashier' THEN 2 ELSE 3 END, id ASC`
@@ -1142,10 +1145,12 @@ export function getStaffUsers(activeOnly = false): StaffUser[] {
 
   return rows.map((r) => {
     const plain = toPlain<Record<string, unknown>>(r);
+    const role = (plain.role as StaffRole) || "cashier";
     return {
       id: Number(plain.id),
       name: String(plain.name),
-      role: (plain.role as StaffRole) || "cashier",
+      role,
+      permissions: normalizePermissions(plain.permissions_json, role),
       is_active: Boolean(plain.is_active),
       created_at: String(plain.created_at),
       last_login_at: plain.last_login_at ? String(plain.last_login_at) : null,
@@ -1163,17 +1168,18 @@ export function authenticateStaffPin(
   const row = staffId
     ? db
         .prepare(
-          "SELECT id, name, role, is_active, created_at, last_login_at FROM staff_users WHERE id = ? AND pin_hash = ? AND is_active = 1"
+          "SELECT id, name, role, permissions_json, is_active, created_at, last_login_at FROM staff_users WHERE id = ? AND pin_hash = ? AND is_active = 1"
         )
         .get(staffId, hashed)
     : db
         .prepare(
-          "SELECT id, name, role, is_active, created_at, last_login_at FROM staff_users WHERE pin_hash = ? AND is_active = 1 ORDER BY id ASC LIMIT 1"
+          "SELECT id, name, role, permissions_json, is_active, created_at, last_login_at FROM staff_users WHERE pin_hash = ? AND is_active = 1 ORDER BY id ASC LIMIT 1"
         )
         .get(hashed);
 
   if (!row) return null;
   const plain = toPlain<Record<string, unknown>>(row);
+  const role = (plain.role as StaffRole) || "cashier";
   const now = toBkkTimestamp();
   db.prepare("UPDATE staff_users SET last_login_at = ? WHERE id = ?").run(
     now,
@@ -1183,7 +1189,8 @@ export function authenticateStaffPin(
   return {
     id: Number(plain.id),
     name: String(plain.name),
-    role: (plain.role as StaffRole) || "cashier",
+    role,
+    permissions: normalizePermissions(plain.permissions_json, role),
     is_active: true,
     created_at: String(plain.created_at),
     last_login_at: now,

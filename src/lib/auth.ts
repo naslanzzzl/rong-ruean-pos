@@ -1,12 +1,18 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
+import type { StaffPermission, StaffRole } from "@/lib/types";
+import {
+  defaultHomeForSession,
+  hasAnyPermission,
+} from "@/lib/permissions";
 
-export type StaffRole = "admin" | "cashier" | "kitchen";
+export type { StaffPermission, StaffRole };
 
 export interface StaffSession {
   staffId: number;
   name: string;
   role: StaffRole;
+  permissions?: StaffPermission[];
   exp: number;
 }
 
@@ -88,7 +94,23 @@ export async function requireStaffRole(
   };
 }
 
-export function defaultHomeForRole(role: StaffRole): string {
-  if (role === "kitchen") return "/kds";
-  return "/";
+export async function requireStaffPermission(
+  required: StaffPermission | StaffPermission[]
+): Promise<{ session: StaffSession | null; authorized: boolean }> {
+  const session = await getCurrentStaffSession();
+  if (!session) {
+    return { session: null, authorized: false };
+  }
+  const perms = Array.isArray(required) ? required : [required];
+  return {
+    session,
+    authorized: hasAnyPermission(session, perms),
+  };
+}
+
+export function defaultHomeForRole(
+  role: StaffRole,
+  permissions?: StaffPermission[]
+): string {
+  return defaultHomeForSession({ role, permissions });
 }

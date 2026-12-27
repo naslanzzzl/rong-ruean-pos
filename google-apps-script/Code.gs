@@ -110,11 +110,86 @@ function hashPin(pin) {
   return sig.map(function (b) { return ("0" + (b & 0xff).toString(16)).slice(-2); }).join("");
 }
 
+const GAS_ALL_PERMS = [
+  "pos",
+  "tables",
+  "kds",
+  "approve_slip",
+  "admin_reports",
+  "admin_menu",
+  "admin_inventory",
+  "admin_members",
+  "admin_staff",
+  "admin_settings",
+];
+
+const GAS_DEFAULT_PERMS = {
+  admin: GAS_ALL_PERMS.slice(),
+  cashier: ["pos", "tables", "kds", "approve_slip"],
+  kitchen: ["kds"],
+};
+
+function normalizePermsGas(raw, role) {
+  let list = null;
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch (_) {
+      list = raw.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+    }
+  }
+  if (!list) {
+    return (GAS_DEFAULT_PERMS[String(role || "cashier")] || GAS_DEFAULT_PERMS.cashier).slice();
+  }
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const k = String(list[i] || "").trim();
+    if (GAS_ALL_PERMS.indexOf(k) !== -1 && out.indexOf(k) === -1) {
+      out.push(k);
+    }
+  }
+  return out;
+}
+
+function getEffectivePermsGas(session) {
+  if (!session) return [];
+  if (Array.isArray(session.permissions)) return session.permissions;
+  return (GAS_DEFAULT_PERMS[String(session.role || "cashier")] || []).slice();
+}
+
+function hasPermGas(session, perm) {
+  return getEffectivePermsGas(session).indexOf(perm) !== -1;
+}
+
+function requirePermGas(session, perms) {
+  if (!session) {
+    return { __status: 403, error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
+  }
+  const list = Array.isArray(perms) ? perms : [perms];
+  const eff = getEffectivePermsGas(session);
+  for (let i = 0; i < list.length; i++) {
+    if (eff.indexOf(list[i]) !== -1) return null;
+  }
+  return { __status: 403, error: "บัญชีนี้ไม่มีสิทธิ์ดำเนินการส่วนนี้" };
+}
+
+function defaultHomeGas(perms) {
+  if (perms.indexOf("pos") !== -1) return "/";
+  if (perms.indexOf("tables") !== -1) return "/tables";
+  if (perms.indexOf("kds") !== -1) return "/kds";
+  return "/admin";
+}
+
 function signToken(user) {
+  const perms = normalizePermsGas(user.permissions_json || user.permissions, user.role);
   const payload = {
     staffId: Number(user.id),
     name: String(user.name),
     role: String(user.role),
+    permissions: perms,
     exp: Math.floor(Date.now() / 1000) + 60 * 60 * 16,
   };
   const dataB64 = Utilities.base64EncodeWebSafe(JSON.stringify(payload)).replace(/=+$/, "");
@@ -146,6 +221,14 @@ function requireRole(session, roles) {
     return { __status: 403, error: "บัญชีนี้ไม่มีสิทธิ์ดำเนินการส่วนนี้" };
   }
   return null;
+}
+
+function ensureSheetColumn(sheet, colName) {
+  if (!sheet || sheet.getLastColumn() < 1) return;
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
+  if (headers.indexOf(colName) === -1) {
+    sheet.getRange(1, headers.length + 1).setValue(colName);
+  }
 }
 
 // ==================== INITIALIZATION & SEEDING ====================
@@ -192,13 +275,15 @@ function ensureInitialized() {
   let staffSheet = ss.getSheetByName(SHEET_NAMES.STAFF);
   if (!staffSheet) {
     staffSheet = ss.insertSheet(SHEET_NAMES.STAFF);
-    staffSheet.appendRow(["id", "name", "role", "pin_hash", "is_active", "created_at", "last_login_at"]);
+    staffSheet.appendRow(["id", "name", "role", "pin_hash", "is_active", "created_at", "last_login_at", "permissions_json"]);
     const now = bkkNow();
-    staffSheet.getRange(2, 1, 3, 7).setValues([
-      [1, "เจ้าของร้าน (Admin)", "admin", hashPin("9999"), 1, now, ""],
-      [2, "แคชเชียร์หน้าร้าน", "cashier", hashPin("1111"), 1, now, ""],
-      [3, "ทีมครัว & บาร์น้ำ", "kitchen", hashPin("2222"), 1, now, ""],
+    staffSheet.getRange(2, 1, 3, 8).setValues([
+      [1, "เจ้าของร้าน (Admin)", "admin", hashPin("9999"), 1, now, "", JSON.stringify(GAS_DEFAULT_PERMS.admin)],
+      [2, "แคชเชียร์หน้าร้าน", "cashier", hashPin("1111"), 1, now, "", JSON.stringify(GAS_DEFAULT_PERMS.cashier)],
+      [3, "ทีมครัว & บาร์น้ำ", "kitchen", hashPin("2222"), 1, now, "", JSON.stringify(GAS_DEFAULT_PERMS.kitchen)],
     ]);
+  } else {
+    ensureSheetColumn(staffSheet, "permissions_json");
   }
 
   let catSheet = ss.getSheetByName(SHEET_NAMES.CATEGORIES);
@@ -698,11 +783,28 @@ function dispatchRoute(method, route, query, body, session) {
   // 2. Auth
   if (route === "/api/auth/login") {
     if (method === "GET") {
-      const activeStaff = readRows(SHEET_NAMES.STAFF)
-        .filter(function (s) { return Number(s.is_active) === 1; })
-        .map(function (s) { return { id: Number(s.id), name: String(s.name), role: String(s.role) }; });
+      const rawStaff = readRows(SHEET_NAMES.STAFF).filter(function (s) { return Number(s.is_active) === 1; });
+      let liveSession = session;
+      if (session) {
+        const liveUser = rawStaff.find(function (s) { return Number(s.id) === Number(session.staffId); });
+        if (liveUser) {
+          liveSession = Object.assign({}, session, {
+            name: String(liveUser.name),
+            role: String(liveUser.role),
+            permissions: normalizePermsGas(liveUser.permissions_json, liveUser.role),
+          });
+        }
+      }
+      const activeStaff = rawStaff.map(function (s) {
+        return {
+          id: Number(s.id),
+          name: String(s.name),
+          role: String(s.role),
+          permissions: normalizePermsGas(s.permissions_json, s.role),
+        };
+      });
       return {
-        session: session,
+        session: liveSession,
         staff: activeStaff,
         shopName: settings.shop_name,
         shopSubtitle: settings.shop_subtitle,
@@ -730,12 +832,18 @@ function dispatchRoute(method, route, query, body, session) {
         s.last_login_at = bkkNow();
         return s;
       });
+      const perms = normalizePermsGas(matched.permissions_json, matched.role);
       const token = signToken(matched);
       return {
         ok: true,
         sessionToken: token,
-        user: { staffId: Number(matched.id), name: String(matched.name), role: String(matched.role) },
-        redirectTo: String(matched.role) === "kitchen" ? "/kds" : "/",
+        user: {
+          staffId: Number(matched.id),
+          name: String(matched.name),
+          role: String(matched.role),
+          permissions: perms,
+        },
+        redirectTo: defaultHomeGas(perms),
       };
     }
   }
@@ -747,14 +855,19 @@ function dispatchRoute(method, route, query, body, session) {
   // 3. Settings
   if (route === "/api/settings") {
     if (method === "GET") {
-      if (!session || session.role !== "admin") {
-        const safe = Object.assign({}, settings, { slipok_api_key: "", easyslip_api_key: "" });
+      if (!session || !hasPermGas(session, "admin_settings")) {
+        const safe = Object.assign({}, settings, {
+          slipok_api_key: "",
+          easyslip_api_key: "",
+          telegram_bot_token: "",
+          line_channel_access_token: "",
+        });
         return { settings: safe };
       }
       return { settings: settings };
     }
     if (method === "PUT") {
-      const deny = requireRole(session, ["admin"]);
+      const deny = requirePermGas(session, ["admin_settings"]);
       if (deny) return deny;
       const updated = saveSettingsMap({
         shop_name: body.shop_name !== undefined ? body.shop_name : settings.shop_name,
@@ -799,7 +912,7 @@ function dispatchRoute(method, route, query, body, session) {
 
   // 3b. Test Telegram / LINE OA Push Notifications
   if (route === "/api/notifications/test" && method === "POST") {
-    const deny = requireRole(session, ["admin"]);
+    const deny = requirePermGas(session, ["admin_settings"]);
     if (deny) return deny;
     const merged = Object.assign({}, settings, {
       telegram_bot_token: body.telegram_bot_token !== undefined ? String(body.telegram_bot_token).trim() : settings.telegram_bot_token,
@@ -814,7 +927,7 @@ function dispatchRoute(method, route, query, body, session) {
 
   // 4. Staff
   if (route === "/api/staff") {
-    const deny = requireRole(session, ["admin"]);
+    const deny = requirePermGas(session, ["admin_staff"]);
     if (deny) return deny;
     if (method === "GET") {
       const list = readRows(SHEET_NAMES.STAFF).map(function (s) {
@@ -822,6 +935,7 @@ function dispatchRoute(method, route, query, body, session) {
           id: Number(s.id),
           name: String(s.name),
           role: String(s.role),
+          permissions: normalizePermsGas(s.permissions_json, s.role),
           is_active: Number(s.is_active) === 1,
           created_at: String(s.created_at || ""),
           last_login_at: s.last_login_at ? String(s.last_login_at) : null,
@@ -832,24 +946,46 @@ function dispatchRoute(method, route, query, body, session) {
     if (method === "POST") {
       const pin = String(body.pin || "").trim();
       if (!/^[0-9]{4,8}$/.test(pin)) return { __status: 400, error: "รหัส PIN ต้องเป็นตัวเลข 4-8 หลัก" };
+      const role = String(body.role || "cashier");
+      const perms = normalizePermsGas(body.permissions, role);
       const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.STAFF);
+      ensureSheetColumn(sheet, "permissions_json");
       const id = nextId(SHEET_NAMES.STAFF);
       const now = bkkNow();
-      sheet.appendRow([id, String(body.name || "พนักงาน"), String(body.role || "cashier"), hashPin(pin), 1, now, ""]);
+      sheet.appendRow([id, String(body.name || "พนักงาน"), role, hashPin(pin), 1, now, "", JSON.stringify(perms)]);
       return { ok: true, id: id };
     }
   }
   const staffMatch = route.match(/^\/api\/staff\/(\d+)$/);
   if (staffMatch) {
-    const deny = requireRole(session, ["admin"]);
+    const deny = requirePermGas(session, ["admin_staff"]);
     if (deny) return deny;
     const staffId = Number(staffMatch[1]);
     if (method === "PATCH") {
+      const allStaff = readRows(SHEET_NAMES.STAFF);
+      const existing = allStaff.find(function (s) { return Number(s.id) === staffId; });
+      if (!existing) return { __status: 404, error: "ไม่พบข้อมูลพนักงาน" };
+      const nextRole = body.role !== undefined ? String(body.role) : String(existing.role);
+      const nextPerms = body.permissions !== undefined
+        ? normalizePermsGas(body.permissions, nextRole)
+        : normalizePermsGas(existing.permissions_json, nextRole);
+      if (
+        String(existing.role) === "admin" &&
+        (nextRole !== "admin" || body.is_active === false || nextPerms.indexOf("admin_staff") === -1)
+      ) {
+        const activeAdmins = allStaff.filter(function (s) {
+          return String(s.role) === "admin" && Number(s.is_active) === 1;
+        }).length;
+        if (activeAdmins <= 1) {
+          return { __status: 400, error: "ต้องมีบัญชีเจ้าของร้าน (Admin) ที่เปิดใช้งานและจัดการสิทธิ์ได้อย่างน้อย 1 บัญชีเสมอ" };
+        }
+      }
       writeRowById(SHEET_NAMES.STAFF, staffId, function (s) {
         if (body.name !== undefined) s.name = String(body.name);
-        if (body.role !== undefined) s.role = String(body.role);
+        if (body.role !== undefined) s.role = nextRole;
         if (body.is_active !== undefined) s.is_active = body.is_active ? 1 : 0;
         if (body.pin) s.pin_hash = hashPin(String(body.pin));
+        s.permissions_json = JSON.stringify(nextPerms);
         return s;
       });
       return { ok: true };
@@ -920,7 +1056,7 @@ function dispatchRoute(method, route, query, body, session) {
       return { categories: cats, items: items };
     }
     if (method === "POST") {
-      const deny = requireRole(session, ["admin"]);
+      const deny = requirePermGas(session, ["admin_menu"]);
       if (deny) return deny;
       const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.MENU);
       const id = nextId(SHEET_NAMES.MENU);
@@ -942,7 +1078,7 @@ function dispatchRoute(method, route, query, body, session) {
   }
   const menuMatch = route.match(/^\/api\/menu\/(\d+)$/);
   if (menuMatch) {
-    const deny = requireRole(session, ["admin"]);
+    const deny = requirePermGas(session, ["admin_menu"]);
     if (deny) return deny;
     const itemId = Number(menuMatch[1]);
     if (method === "PATCH" || method === "PUT") {
@@ -968,7 +1104,7 @@ function dispatchRoute(method, route, query, body, session) {
 
   // 6. Inventory
   if (route === "/api/inventory") {
-    const deny = requireRole(session, ["admin"]);
+    const deny = requirePermGas(session, ["admin_inventory", "pos"]);
     if (deny) return deny;
     if (method === "GET") {
       const list = readRows(SHEET_NAMES.INVENTORY).map(function (r) {
@@ -1003,7 +1139,7 @@ function dispatchRoute(method, route, query, body, session) {
   }
   const invMatch = route.match(/^\/api\/inventory\/(\d+)$/);
   if (invMatch) {
-    const deny = requireRole(session, ["admin"]);
+    const deny = requirePermGas(session, ["admin_inventory"]);
     if (deny) return deny;
     if (method === "PATCH") {
       writeRowById(SHEET_NAMES.INVENTORY, Number(invMatch[1]), function (r) {
@@ -1067,7 +1203,7 @@ function dispatchRoute(method, route, query, body, session) {
   }
 
   if (route === "/api/tables/zones") {
-    const deny = requireRole(session, ["admin", "cashier"]);
+    const deny = requirePermGas(session, ["tables", "admin_settings"]);
     if (deny) return deny;
     if (method === "GET") {
       return { zones: getZonesListGas() };
@@ -1178,7 +1314,7 @@ function dispatchRoute(method, route, query, body, session) {
       return { tables: tables, zones: getZonesListGas() };
     }
     if (method === "POST") {
-      const deny = requireRole(session, ["admin", "cashier"]);
+      const deny = requirePermGas(session, ["tables", "admin_settings"]);
       if (deny) return deny;
       ensureTableAllowPromptPayHeader();
       const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.TABLES);
@@ -1202,7 +1338,7 @@ function dispatchRoute(method, route, query, body, session) {
   }
   const tblMatch = route.match(/^\/api\/tables\/(\d+)$/);
   if (tblMatch) {
-    const deny = requireRole(session, ["admin", "cashier"]);
+    const deny = requirePermGas(session, ["tables", "pos", "admin_settings"]);
     if (deny) return deny;
     if (method === "PATCH") {
       ensureTableAllowPromptPayHeader();
@@ -1241,7 +1377,7 @@ function dispatchRoute(method, route, query, body, session) {
       return { categories: cats };
     }
     if (method === "POST") {
-      const deny = requireRole(session, ["admin"]);
+      const deny = requirePermGas(session, ["admin_menu"]);
       if (deny) return deny;
       const name = String(body.name || "").trim();
       if (!name) return { __status: 400, error: "กรุณาระบุชื่อหมวดหมู่" };
@@ -1253,7 +1389,7 @@ function dispatchRoute(method, route, query, body, session) {
   }
   const catMatch = route.match(/^\/api\/categories\/(\d+)$/);
   if (catMatch && method === "DELETE") {
-    const deny = requireRole(session, ["admin"]);
+    const deny = requirePermGas(session, ["admin_menu"]);
     if (deny) return deny;
     const catId = Number(catMatch[1]);
     const inUse = readRows(SHEET_NAMES.MENU).some(function (m) { return Number(m.category_id) === catId; });
@@ -1332,7 +1468,7 @@ function dispatchRoute(method, route, query, body, session) {
   }
   const memMatch = route.match(/^\/api\/members\/(\d+)$/);
   if (memMatch) {
-    const deny = requireRole(session, ["admin"]);
+    const deny = requirePermGas(session, ["admin_members"]);
     if (deny) return deny;
     const memId = Number(memMatch[1]);
     if (method === "PATCH") {
@@ -1900,7 +2036,7 @@ function dispatchRoute(method, route, query, body, session) {
   }
 
   if (route === "/api/payments/verify-slip" && method === "PATCH") {
-    const deny = requireRole(session, ["admin", "cashier"]);
+    const deny = requirePermGas(session, ["approve_slip"]);
     if (deny) return deny;
     const paymentId = Number(body.paymentId);
     const action = body.action === "reject" ? "reject" : "approve";
@@ -1982,7 +2118,7 @@ function dispatchRoute(method, route, query, body, session) {
 
   // 13. Reports
   if (route === "/api/reports" && method === "GET") {
-    const deny = requireRole(session, ["admin"]);
+    const deny = requirePermGas(session, ["admin_reports"]);
     if (deny) return deny;
     const todayDate = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd");
     const orders = readRows(SHEET_NAMES.ORDERS).map(hydrateOrderRow);
@@ -2074,7 +2210,7 @@ function dispatchRoute(method, route, query, body, session) {
 
   // 14. Full JSON Backup from Google Sheets
   if (route === "/api/admin/backup" && method === "GET") {
-    const deny = requireRole(session, ["admin"]);
+    const deny = requirePermGas(session, ["admin_settings"]);
     if (deny) return deny;
     return {
       exportedAt: bkkNow(),
@@ -2091,7 +2227,7 @@ function dispatchRoute(method, route, query, body, session) {
 
   // 15. Delete / Clear Sales (single, today, all)
   if (route === "/api/admin/clear-sales" && method === "POST") {
-    const deny = requireRole(session, ["admin"]);
+    const deny = requirePermGas(session, ["admin_settings", "admin_reports"]);
     if (deny) return deny;
     const mode = String(body.mode || "single");
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.ORDERS);

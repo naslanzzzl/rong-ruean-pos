@@ -12,7 +12,8 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { normalizeSlipImageUrl } from "@/lib/cloud-config";
-import type { Order, StaffRole } from "@/lib/types";
+import { hasPermission } from "@/lib/permissions";
+import type { Order, StaffPermission, StaffRole } from "@/lib/types";
 
 const SOUND_PREF_KEY = "rr_pos_alert_sound_v1";
 const WAKE_LOCK_PREF_KEY = "rr_pos_wake_lock_v1";
@@ -74,8 +75,14 @@ function playCafeChime(kind: "slip" | "order" = "order") {
   }
 }
 
-export default function StaffOrderAlertCenter({ role }: { role: StaffRole }) {
-  const canApproveSlip = role === "admin" || role === "cashier";
+export default function StaffOrderAlertCenter({
+  role,
+  permissions,
+}: {
+  role: StaffRole;
+  permissions?: StaffPermission[];
+}) {
+  const canApproveSlip = hasPermission({ role, permissions }, "approve_slip");
   const [mounted, setMounted] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [wakeLockEnabled, setWakeLockEnabled] = useState(false);

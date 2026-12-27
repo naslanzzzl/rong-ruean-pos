@@ -45,6 +45,13 @@ import {
   renderReceiptCanvas,
 } from "@/lib/escpos-client";
 import { GAS_CODE_SOURCE } from "@/lib/gas-script-source";
+import {
+  ALL_PERMISSIONS,
+  ALL_PERMISSION_KEYS,
+  DEFAULT_PERMISSIONS_BY_ROLE,
+  hasAnyAdminPermission,
+  hasPermission,
+} from "@/lib/permissions";
 import { decodeMerchantQrFromImageFile } from "@/lib/qr-decoder";
 import type {
   Category,
@@ -56,6 +63,7 @@ import type {
   PaymentRecord,
   PointTransaction,
   ShopSettings,
+  StaffPermission,
   StaffRole,
   StaffUser,
 } from "@/lib/types";
@@ -161,14 +169,28 @@ export default function AdminPage() {
   const [exportTo, setExportTo] = useState("");
 
   // Staff PIN management state
+  const [mySession, setMySession] = useState<{
+    staffId: number;
+    name: string;
+    role: StaffRole;
+    permissions?: StaffPermission[];
+  } | null>(null);
   const [stName, setStName] = useState("");
   const [stRole, setStRole] = useState<StaffRole>("cashier");
   const [stPin, setStPin] = useState("");
+  const [stPerms, setStPerms] = useState<StaffPermission[]>([
+    ...DEFAULT_PERMISSIONS_BY_ROLE.cashier,
+  ]);
   const [pinDrafts, setPinDrafts] = useState<Record<number, string>>({});
   const [deleteStaffTarget, setDeleteStaffTarget] = useState<StaffUser | null>(null);
   const [deleteStaffPin, setDeleteStaffPin] = useState("");
   const [deletingStaff, setDeletingStaff] = useState(false);
   const [deleteStaffError, setDeleteStaffError] = useState("");
+  const [editPermStaff, setEditPermStaff] = useState<StaffUser | null>(null);
+  const [editPermName, setEditPermName] = useState("");
+  const [editPermRole, setEditPermRole] = useState<StaffRole>("cashier");
+  const [editPermList, setEditPermList] = useState<StaffPermission[]>([]);
+  const [savingPerm, setSavingPerm] = useState(false);
 
   // Member form state
   const [memPhone, setMemPhone] = useState("");
@@ -221,34 +243,59 @@ export default function AdminPage() {
   };
 
   const loadAll = useCallback(async () => {
+    let sess: {
+      staffId: number;
+      name: string;
+      role: StaffRole;
+      permissions?: StaffPermission[];
+    } | null = null;
     try {
       const authRes = await fetch("/api/auth/login");
       const authData = await authRes.json();
-      if (!authData?.session || authData.session.role !== "admin") {
+      if (!authData?.session || !hasAnyAdminPermission(authData.session)) {
         return;
       }
+      sess = authData.session;
+      setMySession(sess);
+      const tabPermMap: Array<{
+        key: "reports" | "members" | "staff" | "menu" | "inventory" | "settings";
+        perm: StaffPermission;
+      }> = [
+        { key: "reports", perm: "admin_reports" },
+        { key: "members", perm: "admin_members" },
+        { key: "staff", perm: "admin_staff" },
+        { key: "menu", perm: "admin_menu" },
+        { key: "inventory", perm: "admin_inventory" },
+        { key: "settings", perm: "admin_settings" },
+      ];
+      setTab((prev) => {
+        const current = tabPermMap.find((t) => t.key === prev);
+        if (current && hasPermission(sess, current.perm)) return prev;
+        const firstAllowed = tabPermMap.find((t) => hasPermission(sess, t.perm));
+        return firstAllowed ? firstAllowed.key : prev;
+      });
     } catch {
       return;
     }
 
-    const [rRes, oRes, memRes, stRes, mRes, iRes, sRes] = await Promise.all([
-      fetch("/api/reports"),
-      fetch("/api/orders"),
-      fetch("/api/members?history=1"),
-      fetch("/api/staff"),
-      fetch("/api/menu?all=1"),
-      fetch("/api/inventory"),
-      fetch("/api/settings"),
-    ]);
+    const safeJson = async (p: Promise<Response>) => {
+      try {
+        const r = await p;
+        return r.ok ? await r.json() : {};
+      } catch {
+        return {};
+      }
+    };
+
     const [rData, oData, memData, stData, mData, iData, sData] =
       await Promise.all([
-        rRes.json(),
-        oRes.json(),
-        memRes.json(),
-        stRes.json(),
-        mRes.json(),
-        iRes.json(),
-        sRes.json(),
+        hasPermission(sess, "admin_reports") ? safeJson(fetch("/api/reports")) : Promise.resolve({}),
+        hasPermission(sess, "admin_reports") ? safeJson(fetch("/api/orders")) : Promise.resolve({}),
+        hasPermission(sess, "admin_members") ? safeJson(fetch("/api/members?history=1")) : Promise.resolve({}),
+        hasPermission(sess, "admin_staff") ? safeJson(fetch("/api/staff")) : Promise.resolve({}),
+        hasPermission(sess, "admin_menu") ? safeJson(fetch("/api/menu?all=1")) : Promise.resolve({}),
+        hasPermission(sess, "admin_inventory") ? safeJson(fetch("/api/inventory")) : Promise.resolve({}),
+        safeJson(fetch("/api/settings")),
       ]);
     if (rData.today) setReport(rData);
     if (oData.orders) setOrderHistory(oData.orders);
@@ -351,10 +398,19 @@ export default function AdminPage() {
 
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (stPerms.length === 0) {
+      showToast("กรุณาเลือกสิทธิ์อย่างน้อย 1 รายการ");
+      return;
+    }
     const res = await fetch("/api/staff", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: stName, role: stRole, pin: stPin }),
+      body: JSON.stringify({
+        name: stName,
+        role: stRole,
+        pin: stPin,
+        permissions: stPerms,
+      }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -363,8 +419,54 @@ export default function AdminPage() {
     }
     setStName("");
     setStPin("");
-    showToast("เพิ่มบัญชีพนักงานและตั้งรหัส PIN เรียบร้อย");
+    setStRole("cashier");
+    setStPerms([...DEFAULT_PERMISSIONS_BY_ROLE.cashier]);
+    showToast("เพิ่มบัญชีพนักงานและกำหนดสิทธิ์เรียบร้อย");
     await loadAll();
+  };
+
+  const openEditPermModal = (st: StaffUser) => {
+    setEditPermStaff(st);
+    setEditPermName(st.name);
+    setEditPermRole(st.role);
+    setEditPermList(
+      Array.isArray(st.permissions) && st.permissions.length > 0
+        ? [...st.permissions]
+        : [...(DEFAULT_PERMISSIONS_BY_ROLE[st.role] || DEFAULT_PERMISSIONS_BY_ROLE.cashier)]
+    );
+  };
+
+  const handleSaveStaffPermissions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editPermStaff) return;
+    if (editPermList.length === 0) {
+      showToast("กรุณาเลือกสิทธิ์อย่างน้อย 1 รายการ");
+      return;
+    }
+    setSavingPerm(true);
+    try {
+      const res = await fetch(`/api/staff/${editPermStaff.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editPermName.trim() || editPermStaff.name,
+          role: editPermRole,
+          permissions: editPermList,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "บันทึกสิทธิ์ไม่สำเร็จ");
+        return;
+      }
+      setEditPermStaff(null);
+      showToast("บันทึกสิทธิ์การเข้าถึงเรียบร้อยแล้ว");
+      await loadAll();
+    } catch {
+      showToast("เชื่อมต่อระบบไม่สำเร็จ กรุณาลองใหม่");
+    } finally {
+      setSavingPerm(false);
+    }
   };
 
   const handleResetStaffPin = async (staffId: number) => {
@@ -1160,81 +1262,93 @@ export default function AdminPage() {
         </div>
 
         <div className="category-pills">
-          <button
-            type="button"
-            id="admin-tab-reports"
-            className={`cat-pill ${tab === "reports" ? "active" : ""}`}
-            onClick={() => setTab("reports")}
-          >
-            <BarChart3
-              size={14}
-              style={{ verticalAlign: "middle", marginRight: 5 }}
-            />
-            รายงานยอดขาย
-          </button>
-          <button
-            type="button"
-            id="admin-tab-members"
-            className={`cat-pill ${tab === "members" ? "active" : ""}`}
-            onClick={() => setTab("members")}
-          >
-            <Award
-              size={14}
-              style={{ verticalAlign: "middle", marginRight: 5 }}
-            />
-            สมาชิกสะสมแต้ม ({members.length})
-          </button>
-          <button
-            type="button"
-            id="admin-tab-staff"
-            className={`cat-pill ${tab === "staff" ? "active" : ""}`}
-            onClick={() => setTab("staff")}
-          >
-            <KeyRound
-              size={14}
-              style={{ verticalAlign: "middle", marginRight: 5 }}
-            />
-            พนักงาน & รหัส PIN ({staffUsers.length})
-          </button>
-          <button
-            type="button"
-            id="admin-tab-menu"
-            className={`cat-pill ${tab === "menu" ? "active" : ""}`}
-            onClick={() => setTab("menu")}
-          >
-            <UtensilsCrossed
-              size={14}
-              style={{ verticalAlign: "middle", marginRight: 5 }}
-            />
-            จัดการเมนู ({menuItems.length})
-          </button>
-          <button
-            type="button"
-            id="admin-tab-inventory"
-            className={`cat-pill ${tab === "inventory" ? "active" : ""}`}
-            onClick={() => setTab("inventory")}
-          >
-            <Package
-              size={14}
-              style={{ verticalAlign: "middle", marginRight: 5 }}
-            />
-            สต็อกวัตถุดิบ
-            {report && report.lowStock.length > 0
-              ? ` (${report.lowStock.length} ใกล้หมด)`
-              : ""}
-          </button>
-          <button
-            type="button"
-            id="admin-tab-settings"
-            className={`cat-pill ${tab === "settings" ? "active" : ""}`}
-            onClick={() => setTab("settings")}
-          >
-            <Settings
-              size={14}
-              style={{ verticalAlign: "middle", marginRight: 5 }}
-            />
-            โลโก้ ข้อมูลร้าน & ตั้งค่าระบบ
-          </button>
+          {(!mySession || hasPermission(mySession, "admin_reports")) && (
+            <button
+              type="button"
+              id="admin-tab-reports"
+              className={`cat-pill ${tab === "reports" ? "active" : ""}`}
+              onClick={() => setTab("reports")}
+            >
+              <BarChart3
+                size={14}
+                style={{ verticalAlign: "middle", marginRight: 5 }}
+              />
+              รายงานยอดขาย
+            </button>
+          )}
+          {(!mySession || hasPermission(mySession, "admin_members")) && (
+            <button
+              type="button"
+              id="admin-tab-members"
+              className={`cat-pill ${tab === "members" ? "active" : ""}`}
+              onClick={() => setTab("members")}
+            >
+              <Award
+                size={14}
+                style={{ verticalAlign: "middle", marginRight: 5 }}
+              />
+              สมาชิกสะสมแต้ม ({members.length})
+            </button>
+          )}
+          {(!mySession || hasPermission(mySession, "admin_staff")) && (
+            <button
+              type="button"
+              id="admin-tab-staff"
+              className={`cat-pill ${tab === "staff" ? "active" : ""}`}
+              onClick={() => setTab("staff")}
+            >
+              <KeyRound
+                size={14}
+                style={{ verticalAlign: "middle", marginRight: 5 }}
+              />
+              พนักงาน & รหัส PIN ({staffUsers.length})
+            </button>
+          )}
+          {(!mySession || hasPermission(mySession, "admin_menu")) && (
+            <button
+              type="button"
+              id="admin-tab-menu"
+              className={`cat-pill ${tab === "menu" ? "active" : ""}`}
+              onClick={() => setTab("menu")}
+            >
+              <UtensilsCrossed
+                size={14}
+                style={{ verticalAlign: "middle", marginRight: 5 }}
+              />
+              จัดการเมนู ({menuItems.length})
+            </button>
+          )}
+          {(!mySession || hasPermission(mySession, "admin_inventory")) && (
+            <button
+              type="button"
+              id="admin-tab-inventory"
+              className={`cat-pill ${tab === "inventory" ? "active" : ""}`}
+              onClick={() => setTab("inventory")}
+            >
+              <Package
+                size={14}
+                style={{ verticalAlign: "middle", marginRight: 5 }}
+              />
+              สต็อกวัตถุดิบ
+              {report && report.lowStock.length > 0
+                ? ` (${report.lowStock.length} ใกล้หมด)`
+                : ""}
+            </button>
+          )}
+          {(!mySession || hasPermission(mySession, "admin_settings")) && (
+            <button
+              type="button"
+              id="admin-tab-settings"
+              className={`cat-pill ${tab === "settings" ? "active" : ""}`}
+              onClick={() => setTab("settings")}
+            >
+              <Settings
+                size={14}
+                style={{ verticalAlign: "middle", marginRight: 5 }}
+              />
+              โลโก้ ข้อมูลร้าน & ตั้งค่าระบบ
+            </button>
+          )}
         </div>
       </div>
 
@@ -3750,12 +3864,10 @@ export default function AdminPage() {
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <form className="card card-pad" onSubmit={handleCreateStaff}>
             <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 4 }}>
-              เพิ่มบัญชีพนักงาน & กำหนดสิทธิ์รหัส PIN
+              เพิ่มบัญชีพนักงาน & กำหนดสิทธิ์ได้อย่างอิสระ
             </h2>
             <p style={{ fontSize: 12.5, color: "var(--ink-muted)", marginBottom: 12 }}>
-              • <strong>เจ้าของร้าน (Admin)</strong>: เข้าได้ทุกหน้า + ตั้งค่าพร้อมเพย์/ดาวน์โหลด Backup •{" "}
-              <strong>แคชเชียร์</strong>: เข้าได้เฉพาะ POS, โต๊ะ และจอครัว •{" "}
-              <strong>ครัว/บาร์น้ำ</strong>: เข้าได้เฉพาะจอ KDS (ส่วนลูกค้าสแกน QR เข้าได้เฉพาะหน้าสั่งอาหารของโต๊ะตัวเอง)
+              เลือกตำแหน่งตั้งต้นแล้วติ๊กเลือก/ยกเลิกสิทธิ์แต่ละหน้าได้อย่างอิสระ เช่น ให้แคชเชียร์ดูรายงานหรือจัดการสต็อคได้ หรือให้หัวหน้าครัวแก้เมนูได้โดยไม่เห็นตั้งค่าร้าน
             </p>
             <div
               style={{
@@ -3776,15 +3888,19 @@ export default function AdminPage() {
                 />
               </div>
               <div className="field">
-                <label>ตำแหน่ง / สิทธิ์การเข้าถึง</label>
+                <label>ตำแหน่งตั้งต้น (Preset)</label>
                 <select
                   className="select"
                   value={stRole}
-                  onChange={(e) => setStRole(e.target.value as StaffRole)}
+                  onChange={(e) => {
+                    const nextRole = e.target.value as StaffRole;
+                    setStRole(nextRole);
+                    setStPerms([...DEFAULT_PERMISSIONS_BY_ROLE[nextRole]]);
+                  }}
                 >
-                  <option value="cashier">แคชเชียร์ (POS + โต๊ะ + ครัว)</option>
+                  <option value="cashier">แคชเชียร์ (POS + โต๊ะ + ครัว + สลิป)</option>
                   <option value="kitchen">ครัว & บาร์น้ำ (เฉพาะจอ KDS)</option>
-                  <option value="admin">เจ้าของร้าน / ผู้จัดการ (Admin ทุกหน้า)</option>
+                  <option value="admin">เจ้าของร้าน / ผู้จัดการ (สิทธิ์ครบทุกหน้า)</option>
                 </select>
               </div>
               <div className="field">
@@ -3805,6 +3921,95 @@ export default function AdminPage() {
                 เพิ่มพนักงานใหม่
               </button>
             </div>
+
+            {/* Flexible Permission Checklist for New Staff */}
+            <div
+              style={{
+                marginTop: 14,
+                padding: 12,
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--border-soft)",
+                background: "var(--surface-muted)",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  marginBottom: 10,
+                }}
+              >
+                <strong style={{ fontSize: 13 }}>
+                  กำหนดสิทธิ์การเข้าถึง ({stPerms.length}/{ALL_PERMISSION_KEYS.length} รายการ)
+                </strong>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setStPerms([...ALL_PERMISSION_KEYS])}
+                  >
+                    เลือกทั้งหมด
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setStPerms([])}
+                  >
+                    ล้างทั้งหมด
+                  </button>
+                </div>
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+                  gap: 8,
+                }}
+              >
+                {ALL_PERMISSIONS.map((perm) => {
+                  const checked = stPerms.includes(perm.key);
+                  return (
+                    <label
+                      key={perm.key}
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 8,
+                        padding: "8px 10px",
+                        borderRadius: "var(--radius-sm)",
+                        border: `1px solid ${checked ? "var(--matcha)" : "var(--border-soft)"}`,
+                        background: checked ? "var(--matcha-soft)" : "#fff",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setStPerms((prev) =>
+                            prev.includes(perm.key)
+                              ? prev.filter((p) => p !== perm.key)
+                              : [...prev, perm.key]
+                          )
+                        }
+                        style={{ marginTop: 3 }}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                          {perm.label}
+                        </div>
+                        <div style={{ fontSize: 11, color: "var(--ink-muted)", lineHeight: 1.35 }}>
+                          {perm.description}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
           </form>
 
           <div className="card card-pad">
@@ -3816,33 +4021,68 @@ export default function AdminPage() {
                 <thead>
                   <tr>
                     <th>ชื่อพนักงาน</th>
-                    <th>สิทธิ์การใช้งาน</th>
+                    <th>ตำแหน่ง & สิทธิ์ที่ได้รับ</th>
                     <th>เข้าใช้ล่าสุด</th>
                     <th>สถานะบัญชี</th>
                     <th>ตั้งรหัส PIN ใหม่</th>
-                    <th>ลบ</th>
+                    <th>จัดการ</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {staffUsers.map((st) => (
+                  {staffUsers.map((st) => {
+                    const perms =
+                      Array.isArray(st.permissions) && st.permissions.length > 0
+                        ? st.permissions
+                        : DEFAULT_PERMISSIONS_BY_ROLE[st.role] || [];
+                    return (
                     <tr key={st.id}>
                       <td style={{ fontWeight: 600 }}>{st.name}</td>
                       <td>
-                        <span
-                          className={`badge ${
-                            st.role === "admin"
-                              ? "badge-crimson"
-                              : st.role === "kitchen"
-                                ? "badge-amber"
-                                : "badge-matcha"
-                          }`}
-                        >
-                          {st.role === "admin"
-                            ? "เจ้าของร้าน (Admin)"
-                            : st.role === "kitchen"
-                              ? "ครัว & บาร์น้ำ (KDS)"
-                              : "แคชเชียร์ (POS)"}
-                        </span>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                          <div>
+                            <span
+                              className={`badge ${
+                                st.role === "admin"
+                                  ? "badge-crimson"
+                                  : st.role === "kitchen"
+                                    ? "badge-amber"
+                                    : "badge-matcha"
+                              }`}
+                            >
+                              {st.role === "admin"
+                                ? "เจ้าของร้าน (Admin)"
+                                : st.role === "kitchen"
+                                  ? "ครัว & บาร์น้ำ (KDS)"
+                                  : "แคชเชียร์ (POS)"}
+                            </span>
+                          </div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, maxWidth: 320 }}>
+                            {perms.length === ALL_PERMISSION_KEYS.length ? (
+                              <span className="badge badge-matcha" style={{ fontSize: 11 }}>
+                                สิทธิ์ครบทุกหน้า ({perms.length})
+                              </span>
+                            ) : (
+                              perms.map((pKey) => {
+                                const def = ALL_PERMISSIONS.find((d) => d.key === pKey);
+                                return (
+                                  <span
+                                    key={pKey}
+                                    style={{
+                                      fontSize: 11,
+                                      padding: "2px 7px",
+                                      borderRadius: 999,
+                                      background: "var(--surface-muted)",
+                                      border: "1px solid var(--border-soft)",
+                                      color: "var(--ink-secondary)",
+                                    }}
+                                  >
+                                    {def ? def.shortLabel : pKey}
+                                  </span>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
                       </td>
                       <td className="mono" style={{ fontSize: 12 }}>
                         {st.last_login_at || "ยังไม่เคยล็อกอิน"}
@@ -3885,21 +4125,249 @@ export default function AdminPage() {
                         </div>
                       </td>
                       <td>
-                        <button
-                          type="button"
-                          className="btn btn-danger btn-sm"
-                          title="ลบบัญชี (ต้องกรอกรหัส PIN เดิม)"
-                          onClick={() => openDeleteStaffModal(st)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            title="แก้ไขชื่อและกำหนดสิทธิ์ได้อย่างอิสระ"
+                            onClick={() => openEditPermModal(st)}
+                          >
+                            <Settings size={13} />
+                            กำหนดสิทธิ์
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            title="ลบบัญชี (ต้องกรอกรหัส PIN เดิม)"
+                            onClick={() => openDeleteStaffModal(st)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Edit Staff Permissions Modal */}
+      {editPermStaff && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!savingPerm) setEditPermStaff(null);
+          }}
+        >
+          <form
+            className="modal"
+            style={{ maxWidth: 640 }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveStaffPermissions}
+          >
+            <div className="modal-header">
+              <div>
+                <h3 style={{ fontSize: 17, display: "flex", alignItems: "center", gap: 8 }}>
+                  <Settings size={18} style={{ color: "var(--accent)" }} />
+                  กำหนดสิทธิ์การใช้งานอิสระ
+                </h3>
+                <p style={{ fontSize: 12.5, color: "var(--ink-muted)", marginTop: 2 }}>
+                  ปรับแต่งชื่อ ตำแหน่ง และเลือกสิทธิ์แต่ละหน้าให้บัญชีนี้ได้ตามต้องการ
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={savingPerm}
+                onClick={() => setEditPermStaff(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+                  gap: 10,
+                }}
+              >
+                <div className="field">
+                  <label className="label">ชื่อพนักงาน</label>
+                  <input
+                    required
+                    className="input"
+                    value={editPermName}
+                    onChange={(e) => setEditPermName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">ป้ายตำแหน่ง (Role)</label>
+                  <select
+                    className="select"
+                    value={editPermRole}
+                    onChange={(e) => setEditPermRole(e.target.value as StaffRole)}
+                  >
+                    <option value="cashier">แคชเชียร์ (POS)</option>
+                    <option value="kitchen">ครัว & บาร์น้ำ (KDS)</option>
+                    <option value="admin">เจ้าของร้าน / Admin</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>ทางลัด Preset:</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setEditPermList([...DEFAULT_PERMISSIONS_BY_ROLE.admin])}
+                >
+                  สิทธิ์เต็ม Admin
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setEditPermList([...DEFAULT_PERMISSIONS_BY_ROLE.cashier])}
+                >
+                  แคชเชียร์มาตรฐาน
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setEditPermList([...DEFAULT_PERMISSIONS_BY_ROLE.kitchen])}
+                >
+                  ครัวเท่านั้น
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setEditPermList([])}
+                >
+                  ล้างทั้งหมด
+                </button>
+              </div>
+
+              <div>
+                <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8, color: "var(--ink-secondary)" }}>
+                  หน้าร้าน & ปฏิบัติการ
+                </div>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
+                    gap: 8,
+                    marginBottom: 14,
+                  }}
+                >
+                  {ALL_PERMISSIONS.filter((p) => p.group === "front").map((perm) => {
+                    const checked = editPermList.includes(perm.key);
+                    return (
+                      <label
+                        key={perm.key}
+                        style={{
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: 8,
+                          padding: "8px 10px",
+                          borderRadius: "var(--radius-sm)",
+                          border: `1px solid ${checked ? "var(--matcha)" : "var(--border-soft)"}`,
+                          background: checked ? "var(--matcha-soft)" : "#fff",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setEditPermList((prev) =>
+                              prev.includes(perm.key)
+                                ? prev.filter((p) => p !== perm.key)
+                                : [...prev, perm.key]
+                            )
+                          }
+                          style={{ marginTop: 3 }}
+                        />
+                        <div>
+                          <div style={{ fontSize: 12.5, fontWeight: 600 }}>{perm.label}</div>
+                          <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>{perm.description}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8, color: "var(--ink-secondary)" }}>
+                  หลังบ้าน & จัดการระบบ (Admin)
+                </div>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
+                    gap: 8,
+                  }}
+                >
+                  {ALL_PERMISSIONS.filter((p) => p.group === "admin").map((perm) => {
+                    const checked = editPermList.includes(perm.key);
+                    return (
+                      <label
+                        key={perm.key}
+                        style={{
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: 8,
+                          padding: "8px 10px",
+                          borderRadius: "var(--radius-sm)",
+                          border: `1px solid ${checked ? "var(--accent)" : "var(--border-soft)"}`,
+                          background: checked ? "var(--accent-soft)" : "#fff",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setEditPermList((prev) =>
+                              prev.includes(perm.key)
+                                ? prev.filter((p) => p !== perm.key)
+                                : [...prev, perm.key]
+                            )
+                          }
+                          style={{ marginTop: 3 }}
+                        />
+                        <div>
+                          <div style={{ fontSize: 12.5, fontWeight: 600 }}>{perm.label}</div>
+                          <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>{perm.description}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={savingPerm}
+                onClick={() => setEditPermStaff(null)}
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                id="save-staff-permissions-btn"
+                className="btn btn-primary"
+                disabled={savingPerm || editPermList.length === 0}
+              >
+                <Save size={14} />
+                {savingPerm ? "กำลังบันทึก..." : `บันทึกสิทธิ์ (${editPermList.length} รายการ)`}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

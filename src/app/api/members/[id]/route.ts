@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireStaffRole } from "@/lib/auth";
+import { requireStaffPermission } from "@/lib/auth";
 import { getDb, getMembers, getPointTransactions, toBkkTimestamp } from "@/lib/db";
 
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { authorized } = await requireStaffRole(["admin"]);
+  const { authorized } = await requireStaffPermission("admin_members");
   if (!authorized) {
     return NextResponse.json({ error: "เฉพาะ Admin เท่านั้นที่ปรับแต้ม/แก้ไขสมาชิกได้" }, { status: 403 });
   }
@@ -74,7 +74,7 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { authorized } = await requireStaffRole(["admin"]);
+  const { authorized } = await requireStaffPermission("admin_members");
   if (!authorized) {
     return NextResponse.json({ error: "เฉพาะ Admin เท่านั้นที่ลบสมาชิกได้" }, { status: 403 });
   }

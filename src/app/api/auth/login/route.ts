@@ -9,11 +9,25 @@ import { authenticateStaffPin, getSettings, getStaffUsers } from "@/lib/db";
 
 export async function GET() {
   try {
-    const session = await getCurrentStaffSession();
-    const staffList = getStaffUsers(true).map((u) => ({
+    const rawSession = await getCurrentStaffSession();
+    const activeStaff = getStaffUsers(true);
+    let session = rawSession;
+    if (rawSession) {
+      const liveUser = activeStaff.find((u) => u.id === rawSession.staffId);
+      if (liveUser) {
+        session = {
+          ...rawSession,
+          name: liveUser.name,
+          role: liveUser.role,
+          permissions: liveUser.permissions,
+        };
+      }
+    }
+    const staffList = activeStaff.map((u) => ({
       id: u.id,
       name: u.name,
       role: u.role,
+      permissions: u.permissions,
     }));
     const settings = getSettings();
     return NextResponse.json({
@@ -56,6 +70,7 @@ export async function POST(request: Request) {
       staffId: user.id,
       name: user.name,
       role: user.role,
+      permissions: user.permissions,
     });
 
     const response = NextResponse.json({
@@ -64,8 +79,9 @@ export async function POST(request: Request) {
         staffId: user.id,
         name: user.name,
         role: user.role,
+        permissions: user.permissions,
       },
-      redirectTo: defaultHomeForRole(user.role),
+      redirectTo: defaultHomeForRole(user.role, user.permissions),
     });
 
     response.cookies.set(SESSION_COOKIE_NAME, token, {

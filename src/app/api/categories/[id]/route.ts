@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireStaffRole } from "@/lib/auth";
+import { requireStaffPermission } from "@/lib/auth";
 import { getCategories, getDb } from "@/lib/db";
 
 export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { authorized } = await requireStaffRole(["admin"]);
+  const { authorized } = await requireStaffPermission("admin_menu");
   if (!authorized) {
     return NextResponse.json(
       { error: "เฉพาะ Admin เท่านั้นที่ลบหมวดหมู่ได้" },

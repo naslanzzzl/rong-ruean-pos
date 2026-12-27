@@ -1,15 +1,17 @@
 import { NextResponse } from "next/server";
-import { hashPin, requireStaffRole } from "@/lib/auth";
+import { hashPin, requireStaffPermission } from "@/lib/auth";
 import { getDb, getStaffUsers } from "@/lib/db";
+import { normalizePermissions } from "@/lib/permissions";
+import type { StaffRole } from "@/lib/types";
 
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { authorized } = await requireStaffRole(["admin"]);
+  const { authorized } = await requireStaffPermission("admin_staff");
   if (!authorized) {
     return NextResponse.json(
-      { error: "เฉพาะเจ้าของร้าน (Admin) เท่านั้นที่แก้ไขสิทธิ์/PIN ได้" },
+      { error: "คุณไม่มีสิทธิ์แก้ไขสิทธิ์หรือ PIN พนักงาน" },
       { status: 403 }
     );
   }
@@ -23,17 +25,32 @@ export async function PATCH(
     const existing = db
       .prepare("SELECT * FROM staff_users WHERE id = ?")
       .get(staffId) as
-      | { id: number; name: string; role: string; pin_hash: string; is_active: number }
+      | {
+          id: number;
+          name: string;
+          role: string;
+          pin_hash: string;
+          permissions_json?: string;
+          is_active: number;
+        }
       | undefined;
 
     if (!existing) {
       return NextResponse.json({ error: "ไม่พบข้อมูลพนักงาน" }, { status: 404 });
     }
 
-    // Prevent disabling or demoting the last active admin
+    const nextRole = (body.role !== undefined ? String(body.role) : existing.role) as StaffRole;
+    const nextPermissions =
+      body.permissions !== undefined
+        ? normalizePermissions(body.permissions, nextRole)
+        : normalizePermissions(existing.permissions_json, nextRole);
+
+    // Prevent disabling, demoting, or stripping admin_staff from the last active admin
     const isDemotingAdmin =
       existing.role === "admin" &&
-      ((body.role && body.role !== "admin") || body.is_active === false);
+      ((body.role && body.role !== "admin") ||
+        body.is_active === false ||
+        !nextPermissions.includes("admin_staff"));
     if (isDemotingAdmin) {
       const adminCount = (
         db
@@ -44,7 +61,7 @@ export async function PATCH(
       ).c;
       if (adminCount <= 1) {
         return NextResponse.json(
-          { error: "ต้องมีบัญชีเจ้าของร้าน (Admin) ที่เปิดใช้งานอย่างน้อย 1 บัญชีเสมอ" },
+          { error: "ต้องมีบัญชีเจ้าของร้าน (Admin) ที่เปิดใช้งานและจัดการสิทธิ์ได้อย่างน้อย 1 บัญชีเสมอ" },
           { status: 400 }
         );
       }
@@ -67,12 +84,14 @@ export async function PATCH(
         name = ?,
         role = ?,
         pin_hash = ?,
+        permissions_json = ?,
         is_active = ?
       WHERE id = ?
     `).run(
       body.name !== undefined ? String(body.name).trim() : existing.name,
-      body.role !== undefined ? String(body.role) : existing.role,
+      nextRole,
       nextPinHash,
+      JSON.stringify(nextPermissions),
       body.is_active !== undefined ? (body.is_active ? 1 : 0) : existing.is_active,
       staffId
     );
@@ -90,7 +109,7 @@ export async function DELETE(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { authorized } = await requireStaffRole(["admin"]);
+  const { authorized } = await requireStaffPermission("admin_staff");
   if (!authorized) {
     return NextResponse.json({ error: "ไม่มีสิทธิ์ลบพนักงาน" }, { status: 403 });
   }

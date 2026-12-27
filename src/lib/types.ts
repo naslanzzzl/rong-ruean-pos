@@ -16,11 +16,23 @@ export type PrinterConnectionType = "browser" | "webusb" | "webserial" | "networ
 export type PrinterPaperWidth = 58 | 80;
 export type MemberTier = "Member" | "Gold" | "VIP";
 export type StaffRole = "admin" | "cashier" | "kitchen";
+export type StaffPermission =
+  | "pos"
+  | "tables"
+  | "kds"
+  | "approve_slip"
+  | "admin_reports"
+  | "admin_menu"
+  | "admin_inventory"
+  | "admin_members"
+  | "admin_staff"
+  | "admin_settings";
 
 export interface StaffUser {
   id: number;
   name: string;
   role: StaffRole;
+  permissions: StaffPermission[];
   is_active: boolean;
   created_at: string;
   last_login_at: string | null;

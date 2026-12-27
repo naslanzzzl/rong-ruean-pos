@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getCurrentStaffSession, requireStaffRole } from "@/lib/auth";
+import { getCurrentStaffSession, requireStaffPermission } from "@/lib/auth";
+import { hasPermission } from "@/lib/permissions";
 import { getDb, getSettings } from "@/lib/db";
 import { sanitizePromptPayId } from "@/lib/promptpay";
 import type { ShopSettings } from "@/lib/types";
@@ -8,7 +9,7 @@ export async function GET() {
   try {
     const settings = getSettings();
     const session = await getCurrentStaffSession();
-    const isAdmin = session?.role === "admin";
+    const isAdmin = hasPermission(session, "admin_settings");
 
     if (!isAdmin) {
       return NextResponse.json({
@@ -32,7 +33,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const { authorized } = await requireStaffRole(["admin"]);
+  const { authorized } = await requireStaffPermission("admin_settings");
   if (!authorized) {
     return NextResponse.json(
       { error: "เฉพาะเจ้าของร้าน (Admin) เท่านั้นที่แก้ไขการตั้งค่าร้านได้" },

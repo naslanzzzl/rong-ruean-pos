@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  DEFAULT_PERMISSIONS_BY_ROLE,
+  defaultHomeForSession,
+  hasPermission,
+  normalizePermissions,
+} from "./permissions";
 import type {
   Category,
   DiningTable,
@@ -12,6 +18,7 @@ import type {
   PaymentRecord,
   PointTransaction,
   ShopSettings,
+  StaffPermission,
   StaffRole,
   StaffUser,
 } from "./types";
@@ -128,6 +135,7 @@ function createInitialState(): BrowserStoreState {
         id: 1,
         name: "เจ้าของร้าน (Admin)",
         role: "admin",
+        permissions: [...DEFAULT_PERMISSIONS_BY_ROLE.admin],
         pin: "9999",
         is_active: true,
         created_at: now,
@@ -137,6 +145,7 @@ function createInitialState(): BrowserStoreState {
         id: 2,
         name: "แคชเชียร์หน้าร้าน",
         role: "cashier",
+        permissions: [...DEFAULT_PERMISSIONS_BY_ROLE.cashier],
         pin: "1111",
         is_active: true,
         created_at: now,
@@ -146,6 +155,7 @@ function createInitialState(): BrowserStoreState {
         id: 3,
         name: "ทีมครัว & บาร์น้ำ",
         role: "kitchen",
+        permissions: [...DEFAULT_PERMISSIONS_BY_ROLE.kitchen],
         pin: "2222",
         is_active: true,
         created_at: now,
@@ -352,7 +362,12 @@ function saveStore(state: BrowserStoreState): void {
   }
 }
 
-function getLocalSession(): { staffId: number; name: string; role: StaffRole } | null {
+function getLocalSession(): {
+  staffId: number;
+  name: string;
+  role: StaffRole;
+  permissions?: StaffPermission[];
+} | null {
   try {
     const raw = window.localStorage.getItem(LOCAL_SESSION_KEY);
     if (!raw) return null;
@@ -422,13 +437,30 @@ export function handleBrowserStoreRequest(
   // Auth
   if (route === "/api/auth/login") {
     if (method === "GET") {
+      let liveSession = session;
+      if (session) {
+        const liveUser = state.staff.find((s) => s.id === session.staffId && s.is_active);
+        if (liveUser) {
+          liveSession = {
+            staffId: liveUser.id,
+            name: liveUser.name,
+            role: liveUser.role,
+            permissions: normalizePermissions(liveUser.permissions, liveUser.role),
+          };
+        }
+      }
       return {
         status: 200,
         data: {
-          session,
+          session: liveSession,
           staff: state.staff
             .filter((s) => s.is_active)
-            .map((s) => ({ id: s.id, name: s.name, role: s.role })),
+            .map((s) => ({
+              id: s.id,
+              name: s.name,
+              role: s.role,
+              permissions: normalizePermissions(s.permissions, s.role),
+            })),
           shopName: state.settings.shop_name,
           shopSubtitle: state.settings.shop_subtitle,
           logoUrl: state.settings.logo_url || "",
@@ -445,15 +477,22 @@ export function handleBrowserStoreRequest(
         return { status: 401, data: { error: "รหัส PIN ไม่ถูกต้อง กรุณาลองอีกครั้ง" } };
       }
       matched.last_login_at = bkkTimestamp();
+      const perms = normalizePermissions(matched.permissions, matched.role);
+      matched.permissions = perms;
       saveStore(state);
-      const user = { staffId: matched.id, name: matched.name, role: matched.role };
+      const user = {
+        staffId: matched.id,
+        name: matched.name,
+        role: matched.role,
+        permissions: perms,
+      };
       window.localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(user));
       return {
         status: 200,
         data: {
           ok: true,
           user,
-          redirectTo: matched.role === "kitchen" ? "/kds" : "/",
+          redirectTo: defaultHomeForSession(user),
         },
       };
     }
@@ -470,8 +509,8 @@ export function handleBrowserStoreRequest(
       return { status: 200, data: { settings: state.settings } };
     }
     if (method === "PUT") {
-      if (!session || session.role !== "admin") {
-        return { status: 403, data: { error: "เฉพาะ Admin เท่านั้นที่แก้ไขตั้งค่าได้" } };
+      if (!session || !hasPermission(session, "admin_settings")) {
+        return { status: 403, data: { error: "คุณไม่มีสิทธิ์แก้ไขตั้งค่าร้าน" } };
       }
       const nextPpType = (body.promptpay_type ?? state.settings.promptpay_type) as ShopSettings["promptpay_type"];
       const rawPpId = String(body.promptpay_id ?? state.settings.promptpay_id).trim();
@@ -517,7 +556,10 @@ export function handleBrowserStoreRequest(
       return {
         status: 200,
         data: {
-          staff: state.staff.map(({ pin: _p, ...rest }) => rest),
+          staff: state.staff.map(({ pin: _p, ...rest }) => ({
+            ...rest,
+            permissions: normalizePermissions(rest.permissions, rest.role),
+          })),
         },
       };
     }
@@ -526,11 +568,14 @@ export function handleBrowserStoreRequest(
       if (pin.length < 4) {
         return { status: 400, data: { error: "รหัส PIN ต้องมีอย่างน้อย 4 หลัก" } };
       }
+      const role = (body.role as StaffRole) || "cashier";
+      const permissions = normalizePermissions(body.permissions, role);
       const id = state.staff.reduce((m, s) => Math.max(m, s.id), 0) + 1;
       state.staff.push({
         id,
         name: String(body.name || "พนักงาน"),
-        role: (body.role as StaffRole) || "cashier",
+        role,
+        permissions,
         pin,
         is_active: true,
         created_at: bkkTimestamp(),
@@ -545,9 +590,30 @@ export function handleBrowserStoreRequest(
     const id = Number(staffMatch[1]);
     const target = state.staff.find((s) => s.id === id);
     if (method === "PATCH" && target) {
+      const nextRole = (body.role !== undefined ? String(body.role) : target.role) as StaffRole;
+      const nextPerms: StaffPermission[] =
+        body.permissions !== undefined
+          ? normalizePermissions(body.permissions, nextRole)
+          : normalizePermissions(target.permissions, nextRole);
+      if (
+        target.role === "admin" &&
+        (nextRole !== "admin" || body.is_active === false || !nextPerms.includes("admin_staff"))
+      ) {
+        const activeAdmins = state.staff.filter(
+          (s) => s.role === "admin" && s.is_active
+        ).length;
+        if (activeAdmins <= 1) {
+          return {
+            status: 400,
+            data: { error: "ต้องมีบัญชีเจ้าของร้าน (Admin) ที่เปิดใช้งานและจัดการสิทธิ์ได้อย่างน้อย 1 บัญชีเสมอ" },
+          };
+        }
+      }
       if (body.pin) target.pin = String(body.pin).trim();
       if (body.is_active !== undefined) target.is_active = Boolean(body.is_active);
       if (body.name) target.name = String(body.name);
+      if (body.role) target.role = nextRole;
+      target.permissions = nextPerms;
       saveStore(state);
       return { status: 200, data: { ok: true } };
     }

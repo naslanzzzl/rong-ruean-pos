@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { requireStaffRole } from "@/lib/auth";
+import { requireStaffPermission } from "@/lib/auth";
 import { getDb, syncTableStatus, toBkkTimestamp } from "@/lib/db";
 
 export async function POST(request: Request) {
-  const { authorized } = await requireStaffRole(["admin"]);
+  const { authorized } = await requireStaffPermission(["admin_settings", "admin_reports"]);
   if (!authorized) {
     return NextResponse.json(
       { error: "เฉพาะเจ้าของร้าน (Admin) เท่านั้นที่ลบหรือล้างยอดขายได้" },

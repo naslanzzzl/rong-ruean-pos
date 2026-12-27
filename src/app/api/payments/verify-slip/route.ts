@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
-import { requireStaffRole } from "@/lib/auth";
+import { requireStaffPermission } from "@/lib/auth";
 import {
   DATA_DIR,
   awardPointsForPaidOrder,
@@ -20,7 +20,7 @@ import {
 const SLIP_DIR = path.join(DATA_DIR, "slips");
 
 export async function POST(request: Request) {
-  const { authorized } = await requireStaffRole(["admin", "cashier"]);
+  const { authorized } = await requireStaffPermission("approve_slip");
   try {
     const formData = await request.formData();
     const orderId = Number(formData.get("orderId"));
@@ -273,7 +273,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const { authorized } = await requireStaffRole(["admin", "cashier"]);
+  const { authorized } = await requireStaffPermission("approve_slip");
   if (!authorized) {
     return NextResponse.json(
       { error: "เฉพาะพนักงานแคชเชียร์หรือเจ้าของร้านเท่านั้นที่อนุมัติสลิปได้" },

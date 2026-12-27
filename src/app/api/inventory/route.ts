@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { requireStaffRole } from "@/lib/auth";
+import { requireStaffPermission } from "@/lib/auth";
 import { getDb, getIngredients, toBkkTimestamp } from "@/lib/db";
 
 export async function GET() {
-  const { authorized } = await requireStaffRole(["admin", "cashier"]);
+  const { authorized } = await requireStaffPermission(["admin_inventory", "pos"]);
   if (!authorized) {
     return NextResponse.json({ error: "กรุณาเข้าสู่ระบบพนักงาน" }, { status: 403 });
   }
@@ -18,7 +18,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const { authorized } = await requireStaffRole(["admin"]);
+  const { authorized } = await requireStaffPermission("admin_inventory");
   if (!authorized) {
     return NextResponse.json(
       { error: "เฉพาะเจ้าของร้าน (Admin) เท่านั้นที่เพิ่มวัตถุดิบได้" },

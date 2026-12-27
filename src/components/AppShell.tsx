@@ -26,7 +26,13 @@ import {
   resolveAssetUrl,
 } from "@/lib/cloud-config";
 import StaffOrderAlertCenter from "@/components/StaffOrderAlertCenter";
-import type { ShopSettings, StaffRole } from "@/lib/types";
+import {
+  canAccessRoute,
+  defaultHomeForSession,
+  hasAnyAdminPermission,
+  hasPermission,
+} from "@/lib/permissions";
+import type { ShopSettings, StaffPermission, StaffRole } from "@/lib/types";
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -40,32 +46,33 @@ interface ActiveSession {
   staffId: number;
   name: string;
   role: StaffRole;
+  permissions?: StaffPermission[];
 }
 
 const NAV_ITEMS: Array<{
   href: string;
   label: string;
   icon: typeof Store;
-  roles: StaffRole[];
+  check: (session: ActiveSession) => boolean;
 }> = [
-  { href: "/", label: "POS", icon: Store, roles: ["admin", "cashier"] },
+  { href: "/", label: "POS", icon: Store, check: (s) => hasPermission(s, "pos") },
   {
     href: "/tables",
     label: "โต๊ะ & QR",
     icon: LayoutGrid,
-    roles: ["admin", "cashier"],
+    check: (s) => hasPermission(s, "tables"),
   },
   {
     href: "/kds",
     label: "จอครัว",
     icon: MonitorPlay,
-    roles: ["admin", "cashier", "kitchen"],
+    check: (s) => hasPermission(s, "kds"),
   },
   {
     href: "/admin",
     label: "หลังบ้าน",
     icon: Settings,
-    roles: ["admin"],
+    check: (s) => hasAnyAdminPermission(s),
   },
 ];
 
@@ -79,13 +86,6 @@ function normalizeRoutePath(pathname: string): string {
     clean = clean.slice(0, -1);
   }
   return clean;
-}
-
-function allowedRolesForPath(pathname: string): StaffRole[] {
-  const clean = normalizeRoutePath(pathname);
-  if (clean.startsWith("/admin")) return ["admin"];
-  if (clean.startsWith("/kds")) return ["admin", "cashier", "kitchen"];
-  return ["admin", "cashier"];
 }
 
 export default function AppShell({
@@ -168,11 +168,10 @@ export default function AppShell({
     router.replace("/login");
   };
 
-  const allowedRoles = useMemo(
-    () => allowedRolesForPath(cleanPathname),
-    [cleanPathname]
-  );
-  const isRolePermitted = session ? allowedRoles.includes(session.role) : false;
+  const isRolePermitted = session
+    ? canAccessRoute(session, cleanPathname)
+    : false;
+  const homeHref = session ? defaultHomeForSession(session) : "/login";
 
   const finalShopName = shopName || brandSettings.shop_name || "โรงเรือน";
   const finalSubtitle =
@@ -211,9 +210,7 @@ export default function AppShell({
     );
   }
 
-  const visibleNav = NAV_ITEMS.filter((item) =>
-    item.roles.includes(session.role)
-  );
+  const visibleNav = NAV_ITEMS.filter((item) => item.check(session));
 
   const roleLabel =
     session.role === "admin"
@@ -230,10 +227,7 @@ export default function AppShell({
     <div className="app-shell">
       <header className="topbar">
         <div className="topbar-row-main">
-          <Link
-            href={session.role === "kitchen" ? "/kds" : "/"}
-            className="brand"
-          >
+          <Link href={homeHref} className="brand">
             <span
               className="brand-mark"
               style={
@@ -299,7 +293,10 @@ export default function AppShell({
           </nav>
 
           <div className="topbar-actions">
-            <StaffOrderAlertCenter role={session.role} />
+            <StaffOrderAlertCenter
+              role={session.role}
+              permissions={session.permissions}
+            />
 
             <button
               type="button"
@@ -495,10 +492,7 @@ export default function AppShell({
               (Admin)
             </p>
             <div style={{ display: "flex", gap: 10, marginTop: 6 }}>
-              <Link
-                href={session.role === "kitchen" ? "/kds" : "/"}
-                className="btn btn-secondary"
-              >
+              <Link href={homeHref} className="btn btn-secondary">
                 กลับหน้าหลักของคุณ
               </Link>
               <button

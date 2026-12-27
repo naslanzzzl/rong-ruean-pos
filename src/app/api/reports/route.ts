@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { requireStaffRole } from "@/lib/auth";
+import { requireStaffPermission } from "@/lib/auth";
 import { getDb, toBkkTimestamp } from "@/lib/db";
 
 export async function GET() {
-  const { authorized } = await requireStaffRole(["admin"]);
+  const { authorized } = await requireStaffPermission("admin_reports");
   if (!authorized) {
     return NextResponse.json(
       { error: "เฉพาะเจ้าของร้าน (Admin) เท่านั้นที่เข้าถึงรายงานยอดขายได้" },

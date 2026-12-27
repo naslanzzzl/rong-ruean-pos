@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireStaffRole } from "@/lib/auth";
+import { requireStaffPermission } from "@/lib/auth";
 import { getCategories, getDb } from "@/lib/db";
 
 export async function GET() {
@@ -14,7 +14,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const { authorized } = await requireStaffRole(["admin"]);
+  const { authorized } = await requireStaffPermission("admin_menu");
   if (!authorized) {
     return NextResponse.json(
       { error: "เฉพาะ Admin เท่านั้นที่เพิ่มหมวดหมู่ได้" },

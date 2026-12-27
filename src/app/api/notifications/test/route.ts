@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireStaffRole } from "@/lib/auth";
+import { requireStaffPermission } from "@/lib/auth";
 import { getSettings } from "@/lib/db";
 import { sendExternalNotifications } from "@/lib/notifier";
 
 export async function POST(request: Request) {
-  const { authorized } = await requireStaffRole(["admin"]);
+  const { authorized } = await requireStaffPermission("admin_settings");
   if (!authorized) {
     return NextResponse.json(
       { error: "เฉพาะเจ้าของร้าน (Admin) เท่านั้นที่ทดสอบแจ้งเตือนได้" },
