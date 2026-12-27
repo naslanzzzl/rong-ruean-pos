@@ -323,8 +323,13 @@ function installFetchBridge() {
       return origFetch(input, init);
     }
 
-    const gasUrl = getConfiguredGasUrl();
+    let gasUrl = getConfiguredGasUrl();
     const staticMode = isStaticPagesBuild();
+
+    if (!gasUrl && staticMode) {
+      await loadRepoCloudConfig();
+      gasUrl = getConfiguredGasUrl();
+    }
 
     // If running on real Node/Docker server without GAS override, pass through to SQLite backend
     if (!gasUrl && !staticMode) {

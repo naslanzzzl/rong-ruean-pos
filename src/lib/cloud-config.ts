@@ -4,7 +4,7 @@ export const GAS_URL_STORAGE_KEY = "rr_pos_gas_webapp_url";
 export const GAS_SESSION_TOKEN_KEY = "rr_pos_gas_session_token";
 
 let cachedRepoGasUrl: string | null = null;
-let repoConfigLoaded = false;
+let repoConfigPromise: Promise<string> | null = null;
 
 export function getBasePath(): string {
   return process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -48,24 +48,31 @@ export function normalizeSlipImageUrl(url?: string | null): string {
 }
 
 export async function loadRepoCloudConfig(): Promise<string> {
-  if (repoConfigLoaded) return cachedRepoGasUrl || "";
-  repoConfigLoaded = true;
+  if (cachedRepoGasUrl !== null) return cachedRepoGasUrl;
   if (typeof window === "undefined") return "";
-  try {
-    const base = getBasePath();
-    const res = await window.__rrOriginalFetch?.(`${base}/cloud-config.json`, {
-      cache: "no-store",
-    });
-    if (res && res.ok) {
-      const json = await res.json();
-      if (json && typeof json.gasWebAppUrl === "string" && json.gasWebAppUrl.trim()) {
-        cachedRepoGasUrl = json.gasWebAppUrl.trim();
+  if (repoConfigPromise) return repoConfigPromise;
+  repoConfigPromise = (async (): Promise<string> => {
+    try {
+      const base = getBasePath();
+      const fetcher = window.__rrOriginalFetch || window.fetch.bind(window);
+      const res = await fetcher(`${base}/cloud-config.json`, {
+        cache: "no-store",
+      });
+      if (res && res.ok) {
+        const json = await res.json();
+        if (json && typeof json.gasWebAppUrl === "string" && json.gasWebAppUrl.trim()) {
+          const url = json.gasWebAppUrl.trim();
+          cachedRepoGasUrl = url;
+          return url;
+        }
       }
+    } catch {
+      // Ignore missing cloud-config.json
     }
-  } catch {
-    // Ignore missing cloud-config.json
-  }
-  return cachedRepoGasUrl || "";
+    cachedRepoGasUrl = "";
+    return "";
+  })();
+  return repoConfigPromise;
 }
 
 export function getConfiguredGasUrl(): string {
