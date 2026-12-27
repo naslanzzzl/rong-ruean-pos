@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { hashPin } from "./auth";
 import { normalizePermissions } from "./permissions";
+import { computePointExpiry, isPointExpired } from "./points";
 import type {
   Category,
   DiningTable,
@@ -800,7 +801,11 @@ export function getPointTransactions(memberId?: number): PointTransaction[] {
     LIMIT 50
   `;
   const rows = memberId ? db.prepare(sql).all(memberId) : db.prepare(sql).all();
-  return toPlain<PointTransaction[]>(rows);
+  return toPlain<PointTransaction[]>(rows).map((tx) => ({
+    ...tx,
+    expires_at: tx.points > 0 ? computePointExpiry(tx.created_at) : null,
+    is_expired: tx.points > 0 ? isPointExpired(tx.created_at) : false,
+  }));
 }
 
 /**

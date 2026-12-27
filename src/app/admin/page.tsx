@@ -782,18 +782,20 @@ export default function AdminPage() {
     await loadAll();
   };
 
-  const handleAdjustMemberPoints = async (memberId: number, delta: number) => {
-    const res = await fetch(`/api/members/${memberId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ points_delta: delta }),
-    });
-    if (res.ok) {
-      showToast(
-        delta > 0 ? `เพิ่มแต้ม +${delta} แต้มแล้ว` : `ปรับลด ${delta} แต้มแล้ว`
-      );
-      await loadAll();
+  const handleDeletePointHistory = async (txId?: number) => {
+    const confirmMsg = txId
+      ? "ยืนยันลบประวัติรายการแต้มนี้และปรับยอดคงเหลือของสมาชิกอัตโนมัติ?"
+      : "ยืนยันลบประวัติการเพิ่มแต้มล่าสุด 1 รายการ?";
+    if (typeof window !== "undefined" && !window.confirm(confirmMsg)) return;
+    const url = txId ? `/api/members/points?id=${txId}` : "/api/members/points";
+    const res = await fetch(url, { method: "DELETE" });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "ลบประวัติแต้มไม่สำเร็จ");
+      return;
     }
+    showToast("ลบประวัติการเพิ่มแต้มเรียบร้อยแล้ว");
+    await loadAll();
   };
 
   const handleDeleteMember = async (memberId: number) => {
@@ -2116,7 +2118,7 @@ export default function AdminPage() {
                   กติกาการสะสมแต้ม & แลกส่วนลด • โรงเรือน
                 </h2>
                 <p style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                  เลื่อนระดับอัตโนมัติ: Member (&lt;฿2,000) • Gold (≥฿2,000) • VIP (≥฿5,000)
+                  เลื่อนระดับอัตโนมัติ: Member (&lt;฿2,000) • Gold (≥฿2,000) • VIP (≥฿5,000) • แต้มที่ได้รับมีอายุ <strong>1 ปี</strong> นับจากวันที่ได้รับ
                 </p>
               </div>
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
@@ -2221,7 +2223,7 @@ export default function AdminPage() {
                       <th>ระดับ</th>
                       <th>แต้มคงเหลือ</th>
                       <th>ยอดซื้อสะสม</th>
-                      <th>ปรับแต้ม / ลบ</th>
+                      <th>ลบ</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2266,33 +2268,14 @@ export default function AdminPage() {
                           })}
                         </td>
                         <td>
-                          <div style={{ display: "flex", gap: 5 }}>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm mono"
-                              onClick={() =>
-                                handleAdjustMemberPoints(mem.id, 10)
-                              }
-                            >
-                              +10
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm mono"
-                              onClick={() =>
-                                handleAdjustMemberPoints(mem.id, -10)
-                              }
-                            >
-                              -10
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-sm"
-                              onClick={() => handleDeleteMember(mem.id)}
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            title="ลบสมาชิก"
+                            onClick={() => handleDeleteMember(mem.id)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -2302,48 +2285,106 @@ export default function AdminPage() {
             </div>
 
             <div className="card card-pad">
-              <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 12 }}>
-                ความเคลื่อนไหวแต้มล่าสุด
-              </h2>
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {pointHistory.map((pt) => (
-                  <div
-                    key={pt.id}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      paddingBottom: 8,
-                      borderBottom: "1px dashed var(--border-soft)",
-                      fontSize: 13,
-                    }}
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  marginBottom: 12,
+                }}
+              >
+                <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+                  ความเคลื่อนไหวแต้มล่าสุด
+                </h2>
+                {pointHistory.some((pt) => pt.points > 0) && (
+                  <button
+                    type="button"
+                    id="delete-latest-point-btn"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => handleDeletePointHistory()}
                   >
-                    <div>
-                      <div style={{ fontWeight: 600 }}>
-                        {pt.member_name} ({pt.member_phone})
-                      </div>
-                      <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                        {pt.note}
-                      </div>
-                      <div
-                        className="mono"
-                        style={{ fontSize: 11, color: "var(--ink-muted)" }}
-                      >
-                        {pt.created_at}
-                      </div>
-                    </div>
-                    <span
-                      className="mono"
+                    <Trash2 size={13} />
+                    ลบประวัติเพิ่มแต้มล่าสุด
+                  </button>
+                )}
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {pointHistory.length === 0 ? (
+                  <div style={{ fontSize: 13, color: "var(--ink-muted)", padding: "12px 0" }}>
+                    ยังไม่มีประวัติความเคลื่อนไหวแต้ม
+                  </div>
+                ) : (
+                  pointHistory.map((pt) => (
+                    <div
+                      key={pt.id}
                       style={{
-                        fontWeight: 700,
-                        color:
-                          pt.points >= 0 ? "var(--matcha)" : "var(--crimson)",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        paddingBottom: 8,
+                        borderBottom: "1px dashed var(--border-soft)",
+                        fontSize: 13,
                       }}
                     >
-                      {pt.points >= 0 ? `+${pt.points}` : pt.points} แต้ม
-                    </span>
-                  </div>
-                ))}
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600 }}>
+                          {pt.member_name} ({pt.member_phone})
+                        </div>
+                        <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                          {pt.note}
+                        </div>
+                        <div
+                          className="mono"
+                          style={{
+                            fontSize: 11,
+                            color: "var(--ink-muted)",
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: 6,
+                            alignItems: "center",
+                          }}
+                        >
+                          <span>ได้รับ: {pt.created_at}</span>
+                          {pt.points > 0 && pt.expires_at && (
+                            <span
+                              style={{
+                                color: pt.is_expired ? "var(--crimson)" : "var(--ink-secondary)",
+                                fontWeight: pt.is_expired ? 700 : 500,
+                              }}
+                            >
+                              • หมดอายุ: {pt.expires_at}
+                              {pt.is_expired ? " (หมดอายุแล้ว)" : ""}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                        <span
+                          className="mono"
+                          style={{
+                            fontWeight: 700,
+                            color:
+                              pt.points >= 0 ? "var(--matcha)" : "var(--crimson)",
+                          }}
+                        >
+                          {pt.points >= 0 ? `+${pt.points}` : pt.points} แต้ม
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          title="ลบรายการนี้"
+                          style={{ color: "var(--crimson)", padding: "4px 6px" }}
+                          onClick={() => handleDeletePointHistory(pt.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           </div>

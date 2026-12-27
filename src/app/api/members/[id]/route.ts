@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireStaffPermission } from "@/lib/auth";
-import { getDb, getMembers, getPointTransactions, toBkkTimestamp } from "@/lib/db";
+import { getDb, getMembers, getPointTransactions } from "@/lib/db";
 
 export async function PATCH(
   request: Request,
@@ -26,28 +26,14 @@ export async function PATCH(
       return NextResponse.json({ error: "ไม่พบข้อมูลสมาชิก" }, { status: 404 });
     }
 
-    const now = toBkkTimestamp();
-
     if (body.points_delta !== undefined) {
-      const delta = Math.trunc(Number(body.points_delta));
-      const nextPoints = Math.max(0, existing.points + delta);
-      const actualDelta = nextPoints - existing.points;
-
-      db.prepare("UPDATE members SET points = ? WHERE id = ?").run(nextPoints, memberId);
-
-      if (actualDelta !== 0) {
-        db.prepare(
-          `
-          INSERT INTO point_transactions (member_id, order_id, type, points, note, created_at)
-          VALUES (?, NULL, 'adjust', ?, ?, ?)
-        `
-        ).run(
-          memberId,
-          actualDelta,
-          String(body.note || (actualDelta > 0 ? "เพิ่มแต้มพิเศษโดยผู้ดูแลร้าน" : "ปรับลดแต้มโดยผู้ดูแลร้าน")),
-          now
-        );
-      }
+      return NextResponse.json(
+        {
+          error:
+            "ไม่อนุญาตให้ปรับเพิ่ม/ลดแต้มด้วยตนเอง แต้มจะคำนวณจากยอดซื้อเท่านั้น และมีอายุ 1 ปีนับจากวันที่ได้รับ",
+        },
+        { status: 400 }
+      );
     }
 
     if (body.name !== undefined || body.tier !== undefined) {

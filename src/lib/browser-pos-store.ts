@@ -6,6 +6,7 @@ import {
   hasPermission,
   normalizePermissions,
 } from "./permissions";
+import { computePointExpiry, isPointExpired } from "./points";
 import type {
   Category,
   DiningTable,
@@ -967,7 +968,14 @@ export function handleBrowserStoreRequest(
         status: 200,
         data: {
           members: state.members,
-          transactions: query.history === "1" ? state.points.slice(0, 40) : [],
+          transactions:
+            query.history === "1"
+              ? state.points.slice(0, 40).map((pt) => ({
+                  ...pt,
+                  expires_at: pt.points > 0 ? computePointExpiry(pt.created_at) : null,
+                  is_expired: pt.points > 0 ? isPointExpired(pt.created_at) : false,
+                }))
+              : [],
         },
       };
     }
@@ -998,26 +1006,34 @@ export function handleBrowserStoreRequest(
       return { status: 200, data: { member } };
     }
   }
+  if (route === "/api/members/points" && method === "DELETE") {
+    const idParam = query.id ? Number(query.id) : null;
+    const idx = idParam
+      ? state.points.findIndex((p) => p.id === idParam)
+      : state.points.findIndex((p) => p.points > 0);
+    if (idx === -1) {
+      return { status: 404, data: { error: "ไม่พบประวัติการเพิ่มแต้มที่จะลบ" } };
+    }
+    const [removed] = state.points.splice(idx, 1);
+    const mem = state.members.find((m) => m.id === removed.member_id);
+    if (mem) {
+      mem.points = Math.max(0, Number(mem.points || 0) - Number(removed.points || 0));
+    }
+    saveStore(state);
+    return { status: 200, data: { ok: true, deletedId: removed.id } };
+  }
   const memMatch = route.match(/^\/api\/members\/(\d+)$/);
   if (memMatch) {
     const id = Number(memMatch[1]);
     if (method === "PATCH") {
-      const mem = state.members.find((m) => m.id === id);
-      if (mem) {
-        const delta = Number(body.points_delta || 0);
-        mem.points = Math.max(0, mem.points + delta);
-        state.points.unshift({
-          id: Date.now(),
-          member_id: mem.id,
-          member_name: mem.name,
-          member_phone: mem.phone,
-          order_id: null,
-          type: "adjust",
-          points: delta,
-          note: String(body.note || "ปรับแต้มโดยผู้ดูแลระบบ"),
-          created_at: bkkTimestamp(),
-        });
-        saveStore(state);
+      if (body.points_delta !== undefined) {
+        return {
+          status: 400,
+          data: {
+            error:
+              "ไม่อนุญาตให้ปรับเพิ่ม/ลดแต้มด้วยตนเอง แต้มจะคำนวณจากยอดซื้อเท่านั้น และมีอายุ 1 ปีนับจากวันที่ได้รับ",
+          },
+        };
       }
       return { status: 200, data: { ok: true } };
     }

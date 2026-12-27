@@ -95,6 +95,28 @@ function bkkNow() {
   return Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss");
 }
 
+function computePointExpiryGas(createdAt) {
+  if (!createdAt) return null;
+  const datePart = String(createdAt).trim().split(" ")[0].split("T")[0];
+  if (!datePart) return null;
+  const parts = datePart.split("-").map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return null;
+  const expYear = parts[0] + 1;
+  const expDate = new Date(Date.UTC(expYear, parts[1] - 1, parts[2]));
+  if (expDate.getUTCMonth() !== parts[1] - 1) expDate.setUTCDate(0);
+  const yyyy = expDate.getUTCFullYear();
+  const mm = ("0" + (expDate.getUTCMonth() + 1)).slice(-2);
+  const dd = ("0" + expDate.getUTCDate()).slice(-2);
+  return yyyy + "-" + mm + "-" + dd;
+}
+
+function isPointExpiredGas(createdAt) {
+  const exp = computePointExpiryGas(createdAt);
+  if (!exp) return false;
+  const todayBkk = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd");
+  return exp < todayBkk;
+}
+
 function getAuthSecret() {
   const props = PropertiesService.getScriptProperties();
   let secret = props.getProperty("POS_AUTH_SECRET");
@@ -1458,6 +1480,8 @@ function dispatchRoute(method, route, query, body, session) {
               points: Number(p.points || 0),
               note: String(p.note || ""),
               created_at: String(p.created_at || ""),
+              expires_at: Number(p.points || 0) > 0 ? computePointExpiryGas(p.created_at) : null,
+              is_expired: Number(p.points || 0) > 0 ? isPointExpiredGas(p.created_at) : false,
             };
           })
         : [];
@@ -1479,7 +1503,7 @@ function dispatchRoute(method, route, query, body, session) {
       ]);
       if (welcome > 0) {
         SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.POINTS).appendRow([
-          nextId(SHEET_NAMES.POINTS), id, name, cleanPhone, "", "", "adjust", welcome, "คะแนนต้อนรับสมาชิกใหม่", now
+          nextId(SHEET_NAMES.POINTS), id, name, cleanPhone, "", "", "earn", welcome, "คะแนนต้อนรับสมาชิกใหม่", now
         ]);
       }
       return {
@@ -1490,24 +1514,43 @@ function dispatchRoute(method, route, query, body, session) {
       };
     }
   }
+  if (route === "/api/members/points" && method === "DELETE") {
+    const deny = requirePermGas(session, ["admin_members"]);
+    if (deny) return deny;
+    const allPts = readRows(SHEET_NAMES.POINTS);
+    const idParam = query.id ? Number(query.id) : null;
+    let target = null;
+    if (idParam) {
+      target = allPts.filter(function (p) { return Number(p.id) === idParam; })[0] || null;
+    } else {
+      for (let i = allPts.length - 1; i >= 0; i--) {
+        if (Number(allPts[i].points || 0) > 0) {
+          target = allPts[i];
+          break;
+        }
+      }
+    }
+    if (!target) {
+      return { __status: 404, error: "ไม่พบประวัติการเพิ่มแต้มที่จะลบ" };
+    }
+    deleteRowById(SHEET_NAMES.POINTS, Number(target.id));
+    writeRowById(SHEET_NAMES.MEMBERS, Number(target.member_id), function (m) {
+      m.points = Math.max(0, Number(m.points || 0) - Number(target.points || 0));
+      return m;
+    });
+    return { ok: true, deletedId: Number(target.id) };
+  }
   const memMatch = route.match(/^\/api\/members\/(\d+)$/);
   if (memMatch) {
     const deny = requirePermGas(session, ["admin_members"]);
     if (deny) return deny;
     const memId = Number(memMatch[1]);
     if (method === "PATCH") {
-      const delta = Number(body.points_delta || 0);
-      let updatedMem = null;
-      writeRowById(SHEET_NAMES.MEMBERS, memId, function (m) {
-        m.points = Math.max(0, Number(m.points || 0) + delta);
-        updatedMem = m;
-        return m;
-      });
-      if (updatedMem && delta !== 0) {
-        SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.POINTS).appendRow([
-          nextId(SHEET_NAMES.POINTS), memId, updatedMem.name, updatedMem.phone, "", "",
-          "adjust", delta, String(body.note || "ปรับแต้มโดยผู้ดูแลระบบ"), bkkNow()
-        ]);
+      if (body.points_delta !== undefined) {
+        return {
+          __status: 400,
+          error: "ไม่อนุญาตให้ปรับเพิ่ม/ลดแต้มด้วยตนเอง แต้มจะคำนวณจากยอดซื้อเท่านั้น และมีอายุ 1 ปีนับจากวันที่ได้รับ",
+        };
       }
       return { ok: true };
     }

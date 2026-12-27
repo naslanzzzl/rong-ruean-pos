@@ -114,6 +114,8 @@ export interface PointTransaction {
   points: number;
   note: string;
   created_at: string;
+  expires_at?: string | null;
+  is_expired?: boolean;
 }
 
 export interface Category {
