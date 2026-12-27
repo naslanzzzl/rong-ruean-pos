@@ -621,17 +621,20 @@ export function handleBrowserStoreRequest(
       if (!target) {
         return { status: 404, data: { error: "ไม่พบข้อมูลพนักงาน" } };
       }
-      const currentPin = String(body.currentPin || "").trim();
-      if (!currentPin) {
+      const adminPin = String(body.adminPin || body.currentPin || "").trim();
+      if (!adminPin) {
         return {
           status: 400,
-          data: { error: "กรุณากรอกรหัส PIN เดิมของบัญชีนี้เพื่อยืนยันการลบ" },
+          data: { error: "กรุณากรอกรหัส PIN ของเจ้าของร้าน (Admin) เพื่อยืนยันการลบ" },
         };
       }
-      if (target.pin !== currentPin) {
+      const validAdmin = state.staff.some(
+        (s) => s.role === "admin" && s.is_active && s.pin === adminPin
+      );
+      if (!validAdmin) {
         return {
           status: 400,
-          data: { error: "รหัส PIN เดิมไม่ถูกต้อง ไม่สามารถลบบัญชีนี้ได้" },
+          data: { error: "รหัส PIN ของ Admin ไม่ถูกต้อง ไม่สามารถลบบัญชีนี้ได้" },
         };
       }
       if (target.role === "admin" && target.is_active) {

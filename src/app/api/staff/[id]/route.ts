@@ -118,31 +118,37 @@ export async function DELETE(
     const { id } = await context.params;
     const staffId = Number(id);
     const body = await request.json().catch(() => ({}));
-    const currentPin = String(body?.currentPin || "").trim();
-    if (!currentPin) {
+    const adminPin = String(body?.adminPin || body?.currentPin || "").trim();
+    if (!adminPin) {
       return NextResponse.json(
-        { error: "กรุณากรอกรหัส PIN เดิมของบัญชีนี้เพื่อยืนยันการลบ" },
+        { error: "กรุณากรอกรหัส PIN ของเจ้าของร้าน (Admin) เพื่อยืนยันการลบ" },
         { status: 400 }
       );
     }
 
     const db = getDb();
 
+    const matchedAdmin = db
+      .prepare(
+        "SELECT id FROM staff_users WHERE role = 'admin' AND is_active = 1 AND pin_hash = ? LIMIT 1"
+      )
+      .get(hashPin(adminPin)) as { id: number } | undefined;
+
+    if (!matchedAdmin) {
+      return NextResponse.json(
+        { error: "รหัส PIN ของ Admin ไม่ถูกต้อง ไม่สามารถลบบัญชีนี้ได้" },
+        { status: 400 }
+      );
+    }
+
     const target = db
-      .prepare("SELECT id, role, pin_hash, is_active FROM staff_users WHERE id = ?")
+      .prepare("SELECT id, role, is_active FROM staff_users WHERE id = ?")
       .get(staffId) as
-      | { id: number; role: string; pin_hash: string; is_active: number }
+      | { id: number; role: string; is_active: number }
       | undefined;
 
     if (!target) {
       return NextResponse.json({ error: "ไม่พบข้อมูลพนักงาน" }, { status: 404 });
-    }
-
-    if (hashPin(currentPin) !== target.pin_hash) {
-      return NextResponse.json(
-        { error: "รหัส PIN เดิมไม่ถูกต้อง ไม่สามารถลบบัญชีนี้ได้" },
-        { status: 400 }
-      );
     }
 
     if (target.role === "admin" && target.is_active === 1) {

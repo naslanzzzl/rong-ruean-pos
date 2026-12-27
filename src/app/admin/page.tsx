@@ -515,7 +515,7 @@ export default function AdminPage() {
     if (!deleteStaffTarget) return;
     const pin = deleteStaffPin.trim();
     if (!pin) {
-      setDeleteStaffError("กรุณากรอกรหัส PIN เดิมของบัญชีนี้เพื่อยืนยันการลบ");
+      setDeleteStaffError("กรุณากรอกรหัส PIN ของเจ้าของร้าน (Admin) เพื่อยืนยันการลบ");
       return;
     }
     setDeletingStaff(true);
@@ -524,7 +524,7 @@ export default function AdminPage() {
       const res = await fetch(`/api/staff/${deleteStaffTarget.id}`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ currentPin: pin }),
+        body: JSON.stringify({ adminPin: pin }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -4423,11 +4423,11 @@ export default function AdminPage() {
                   lineHeight: 1.5,
                 }}
               >
-                เพื่อความปลอดภัย กรุณากรอก <strong>รหัส PIN เดิมของบัญชีนี้</strong> เพื่อยืนยันก่อนลบออกจากระบบ
+                เพื่อความปลอดภัย กรุณากรอก <strong>รหัส PIN ของเจ้าของร้าน (Admin)</strong> เพื่อยืนยันก่อนลบบัญชีนี้ออกจากระบบ
               </div>
 
               <div className="field">
-                <label className="label">รหัส PIN เดิมของบัญชีนี้</label>
+                <label className="label">รหัส PIN ของเจ้าของร้าน (Admin)</label>
                 <input
                   id="delete-staff-pin-input"
                   type="password"
@@ -4435,7 +4435,7 @@ export default function AdminPage() {
                   autoFocus
                   required
                   className="input mono"
-                  placeholder="กรอกรหัส PIN เดิม (4–8 หลัก)"
+                  placeholder="กรอกรหัส PIN ของ Admin (4–8 หลัก)"
                   value={deleteStaffPin}
                   onChange={(e) => {
                     setDeleteStaffPin(e.target.value.replace(/[^0-9]/g, ""));

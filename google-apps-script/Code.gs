@@ -991,19 +991,23 @@ function dispatchRoute(method, route, query, body, session) {
       return { ok: true };
     }
     if (method === "DELETE") {
-      const currentPin = String(body.currentPin || "").trim();
-      if (!currentPin) {
-        return { __status: 400, error: "กรุณากรอกรหัส PIN เดิมของบัญชีนี้เพื่อยืนยันการลบ" };
+      const adminPin = String(body.adminPin || body.currentPin || "").trim();
+      if (!adminPin) {
+        return { __status: 400, error: "กรุณากรอกรหัส PIN ของเจ้าของร้าน (Admin) เพื่อยืนยันการลบ" };
       }
       const allStaff = readRows(SHEET_NAMES.STAFF);
+      const hashedAdminPin = hashPin(adminPin);
+      const validAdmin = allStaff.some(function (s) {
+        return String(s.role) === "admin" && Number(s.is_active) === 1 && String(s.pin_hash || "") === hashedAdminPin;
+      });
+      if (!validAdmin) {
+        return { __status: 400, error: "รหัส PIN ของ Admin ไม่ถูกต้อง ไม่สามารถลบบัญชีนี้ได้" };
+      }
       const target = allStaff.find(function (s) {
         return Number(s.id) === staffId;
       });
       if (!target) {
         return { __status: 404, error: "ไม่พบข้อมูลพนักงาน" };
-      }
-      if (hashPin(currentPin) !== String(target.pin_hash || "")) {
-        return { __status: 400, error: "รหัส PIN เดิมไม่ถูกต้อง ไม่สามารถลบบัญชีนี้ได้" };
       }
       if (String(target.role) === "admin" && Number(target.is_active) === 1) {
         const activeAdmins = allStaff.filter(function (s) {
