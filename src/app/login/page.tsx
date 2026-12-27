@@ -44,6 +44,9 @@ function LoginInner() {
         if (data.logoUrl) setLogoUrl(data.logoUrl);
         if (Array.isArray(data.staff)) {
           setStaffList(data.staff);
+          if (data.staff.length > 0) {
+            setSelectedStaffId((prev) => prev ?? data.staff[0].id);
+          }
         }
         if (data.session) {
           const fallback = defaultHomeForSession(data.session);
@@ -63,6 +66,10 @@ function LoginInner() {
   const submitPin = useCallback(
     async (pinValue: string) => {
       if (pinValue.length < 4 || submitting) return;
+      if (!selectedStaffId) {
+        setError("กรุณาเลือกบัญชีผู้ใช้งานก่อนกรอกรหัส PIN");
+        return;
+      }
       setSubmitting(true);
       setError(null);
       try {
@@ -210,16 +217,9 @@ function LoginInner() {
                 marginBottom: 8,
               }}
             >
-              เลือกบัญชีผู้ใช้งาน (หรือกดรหัส PIN ได้เลย)
+              เลือกบัญชีผู้ใช้งาน
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
-              <button
-                type="button"
-                className={`cat-pill ${selectedStaffId === null ? "active" : ""}`}
-                onClick={() => setSelectedStaffId(null)}
-              >
-                อัตโนมัติตาม PIN
-              </button>
               {staffList.map((st) => {
                 const meta = roleBadge(st.role);
                 return (
