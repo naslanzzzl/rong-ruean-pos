@@ -291,12 +291,7 @@ export async function POST(request: Request) {
     }
 
     const created = getSingleHydratedOrder(orderId);
-    if (
-      created &&
-      (settings.notify_on_order ?? 1) === 1 &&
-      (created.order_type === "online" ||
-        (created.table_code && (created.customer_name || "").includes("QR")))
-    ) {
+    if (created && (settings.notify_on_order ?? 1) === 1) {
       void sendExternalNotifications(
         settings,
         formatOrderNotificationText(created, "new_order")

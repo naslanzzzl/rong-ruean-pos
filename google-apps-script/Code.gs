@@ -764,7 +764,11 @@ function sendExternalNotificationsGas(settings, text, imageUrl) {
 function formatOrderNotificationTextGas(ord, kind) {
   const source = ord.order_type === "online"
     ? "ออเดอร์ออนไลน์"
-    : ord.table_code ? ("โต๊ะ " + ord.table_code) : "หน้าร้าน";
+    : ord.table_code
+      ? ("โต๊ะ " + ord.table_code)
+      : ord.order_type === "takeaway"
+        ? "หน้าร้าน (ซื้อกลับ)"
+        : "หน้าร้าน (POS)";
   const header = kind === "slip_uploaded"
     ? ("💳 มีสลิปพร้อมเพย์รอตรวจสอบ! (" + source + ")")
     : ("🔔 ออเดอร์ใหม่เข้ามา! (" + source + ")");
@@ -1652,11 +1656,7 @@ function dispatchRoute(method, route, query, body, session) {
 
       const created = readRows(SHEET_NAMES.ORDERS).filter(function (r) { return Number(r.id) === id; })[0];
       const hydratedCreated = hydrateOrderRow(created);
-      if (
-        Number(settings.notify_on_order !== undefined ? settings.notify_on_order : 1) === 1 &&
-        (hydratedCreated.order_type === "online" ||
-          (hydratedCreated.table_code && String(hydratedCreated.customer_name || "").indexOf("QR") !== -1))
-      ) {
+      if (Number(settings.notify_on_order !== undefined ? settings.notify_on_order : 1) === 1) {
         try {
           sendExternalNotificationsGas(settings, formatOrderNotificationTextGas(hydratedCreated, "new_order"), "");
         } catch (_) {}

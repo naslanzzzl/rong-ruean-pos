@@ -125,7 +125,9 @@ export function formatOrderNotificationText(
       ? "ออเดอร์ออนไลน์"
       : order.table_code
         ? `โต๊ะ ${order.table_code}`
-        : "หน้าร้าน";
+        : order.order_type === "takeaway"
+          ? "หน้าร้าน (ซื้อกลับ)"
+          : "หน้าร้าน (POS)";
   const header =
     kind === "slip_uploaded"
       ? `💳 มีสลิปพร้อมเพย์รอตรวจสอบ! (${source})`
