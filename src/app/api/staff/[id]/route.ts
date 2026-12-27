@@ -87,7 +87,7 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   const { authorized } = await requireStaffRole(["admin"]);
@@ -98,13 +98,35 @@ export async function DELETE(
   try {
     const { id } = await context.params;
     const staffId = Number(id);
+    const body = await request.json().catch(() => ({}));
+    const currentPin = String(body?.currentPin || "").trim();
+    if (!currentPin) {
+      return NextResponse.json(
+        { error: "กรุณากรอกรหัส PIN เดิมของบัญชีนี้เพื่อยืนยันการลบ" },
+        { status: 400 }
+      );
+    }
+
     const db = getDb();
 
     const target = db
-      .prepare("SELECT role, is_active FROM staff_users WHERE id = ?")
-      .get(staffId) as { role: string; is_active: number } | undefined;
+      .prepare("SELECT id, role, pin_hash, is_active FROM staff_users WHERE id = ?")
+      .get(staffId) as
+      | { id: number; role: string; pin_hash: string; is_active: number }
+      | undefined;
 
-    if (target?.role === "admin" && target.is_active === 1) {
+    if (!target) {
+      return NextResponse.json({ error: "ไม่พบข้อมูลพนักงาน" }, { status: 404 });
+    }
+
+    if (hashPin(currentPin) !== target.pin_hash) {
+      return NextResponse.json(
+        { error: "รหัส PIN เดิมไม่ถูกต้อง ไม่สามารถลบบัญชีนี้ได้" },
+        { status: 400 }
+      );
+    }
+
+    if (target.role === "admin" && target.is_active === 1) {
       const adminCount = (
         db
           .prepare(

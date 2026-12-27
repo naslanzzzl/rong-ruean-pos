@@ -855,6 +855,28 @@ function dispatchRoute(method, route, query, body, session) {
       return { ok: true };
     }
     if (method === "DELETE") {
+      const currentPin = String(body.currentPin || "").trim();
+      if (!currentPin) {
+        return { __status: 400, error: "กรุณากรอกรหัส PIN เดิมของบัญชีนี้เพื่อยืนยันการลบ" };
+      }
+      const allStaff = readRows(SHEET_NAMES.STAFF);
+      const target = allStaff.find(function (s) {
+        return Number(s.id) === staffId;
+      });
+      if (!target) {
+        return { __status: 404, error: "ไม่พบข้อมูลพนักงาน" };
+      }
+      if (hashPin(currentPin) !== String(target.pin_hash || "")) {
+        return { __status: 400, error: "รหัส PIN เดิมไม่ถูกต้อง ไม่สามารถลบบัญชีนี้ได้" };
+      }
+      if (String(target.role) === "admin" && Number(target.is_active) === 1) {
+        const activeAdmins = allStaff.filter(function (s) {
+          return String(s.role) === "admin" && Number(s.is_active) === 1;
+        }).length;
+        if (activeAdmins <= 1) {
+          return { __status: 400, error: "ไม่สามารถลบบัญชีเจ้าของร้าน (Admin) บัญชีสุดท้ายได้" };
+        }
+      }
       deleteRowById(SHEET_NAMES.STAFF, staffId);
       return { ok: true };
     }

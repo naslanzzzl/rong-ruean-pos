@@ -552,6 +552,33 @@ export function handleBrowserStoreRequest(
       return { status: 200, data: { ok: true } };
     }
     if (method === "DELETE") {
+      if (!target) {
+        return { status: 404, data: { error: "ไม่พบข้อมูลพนักงาน" } };
+      }
+      const currentPin = String(body.currentPin || "").trim();
+      if (!currentPin) {
+        return {
+          status: 400,
+          data: { error: "กรุณากรอกรหัส PIN เดิมของบัญชีนี้เพื่อยืนยันการลบ" },
+        };
+      }
+      if (target.pin !== currentPin) {
+        return {
+          status: 400,
+          data: { error: "รหัส PIN เดิมไม่ถูกต้อง ไม่สามารถลบบัญชีนี้ได้" },
+        };
+      }
+      if (target.role === "admin" && target.is_active) {
+        const activeAdmins = state.staff.filter(
+          (s) => s.role === "admin" && s.is_active
+        ).length;
+        if (activeAdmins <= 1) {
+          return {
+            status: 400,
+            data: { error: "ไม่สามารถลบบัญชีเจ้าของร้าน (Admin) บัญชีสุดท้ายได้" },
+          };
+        }
+      }
       state.staff = state.staff.filter((s) => s.id !== id);
       saveStore(state);
       return { status: 200, data: { ok: true } };

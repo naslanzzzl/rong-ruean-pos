@@ -165,6 +165,10 @@ export default function AdminPage() {
   const [stRole, setStRole] = useState<StaffRole>("cashier");
   const [stPin, setStPin] = useState("");
   const [pinDrafts, setPinDrafts] = useState<Record<number, string>>({});
+  const [deleteStaffTarget, setDeleteStaffTarget] = useState<StaffUser | null>(null);
+  const [deleteStaffPin, setDeleteStaffPin] = useState("");
+  const [deletingStaff, setDeletingStaff] = useState(false);
+  const [deleteStaffError, setDeleteStaffError] = useState("");
 
   // Member form state
   const [memPhone, setMemPhone] = useState("");
@@ -398,15 +402,42 @@ export default function AdminPage() {
     await loadAll();
   };
 
-  const handleDeleteStaff = async (staffId: number) => {
-    const res = await fetch(`/api/staff/${staffId}`, { method: "DELETE" });
-    const data = await res.json();
-    if (!res.ok) {
-      showToast(data.error || "ลบพนักงานไม่สำเร็จ");
+  const openDeleteStaffModal = (st: StaffUser) => {
+    setDeleteStaffTarget(st);
+    setDeleteStaffPin("");
+    setDeleteStaffError("");
+  };
+
+  const handleConfirmDeleteStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteStaffTarget) return;
+    const pin = deleteStaffPin.trim();
+    if (!pin) {
+      setDeleteStaffError("กรุณากรอกรหัส PIN เดิมของบัญชีนี้เพื่อยืนยันการลบ");
       return;
     }
-    showToast("ลบบัญชีพนักงานแล้ว");
-    await loadAll();
+    setDeletingStaff(true);
+    setDeleteStaffError("");
+    try {
+      const res = await fetch(`/api/staff/${deleteStaffTarget.id}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPin: pin }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDeleteStaffError(data.error || "ลบพนักงานไม่สำเร็จ");
+        return;
+      }
+      setDeleteStaffTarget(null);
+      setDeleteStaffPin("");
+      showToast("ลบบัญชีพนักงานแล้ว");
+      await loadAll();
+    } catch {
+      setDeleteStaffError("เชื่อมต่อระบบไม่สำเร็จ กรุณาลองใหม่");
+    } finally {
+      setDeletingStaff(false);
+    }
   };
 
   const buildExportUrl = (type: "orders" | "items" | "members") => {
@@ -3857,7 +3888,8 @@ export default function AdminPage() {
                         <button
                           type="button"
                           className="btn btn-danger btn-sm"
-                          onClick={() => handleDeleteStaff(st.id)}
+                          title="ลบบัญชี (ต้องกรอกรหัส PIN เดิม)"
+                          onClick={() => openDeleteStaffModal(st)}
                         >
                           <Trash2 size={14} />
                         </button>
@@ -3868,6 +3900,118 @@ export default function AdminPage() {
               </table>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Delete Staff / Admin Confirmation Modal (Requires Current PIN) */}
+      {deleteStaffTarget && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!deletingStaff) {
+              setDeleteStaffTarget(null);
+              setDeleteStaffPin("");
+              setDeleteStaffError("");
+            }
+          }}
+        >
+          <form
+            className="modal"
+            style={{ maxWidth: 420 }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleConfirmDeleteStaff}
+          >
+            <div className="modal-header">
+              <div>
+                <h3 style={{ fontSize: 17, display: "flex", alignItems: "center", gap: 8 }}>
+                  <Trash2 size={18} style={{ color: "var(--danger)" }} />
+                  ยืนยันการลบบัญชี
+                </h3>
+                <p style={{ fontSize: 12.5, color: "var(--ink-muted)", marginTop: 2 }}>
+                  {deleteStaffTarget.name} ({deleteStaffTarget.role === "admin" ? "เจ้าของร้าน / Admin" : deleteStaffTarget.role === "cashier" ? "แคชเชียร์" : "ครัว / บาร์น้ำ"})
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={deletingStaff}
+                onClick={() => {
+                  setDeleteStaffTarget(null);
+                  setDeleteStaffPin("");
+                  setDeleteStaffError("");
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div
+                style={{
+                  fontSize: 13,
+                  color: "var(--ink-soft)",
+                  background: "var(--danger-soft)",
+                  padding: "10px 12px",
+                  borderRadius: "var(--radius-sm)",
+                  lineHeight: 1.5,
+                }}
+              >
+                เพื่อความปลอดภัย กรุณากรอก <strong>รหัส PIN เดิมของบัญชีนี้</strong> เพื่อยืนยันก่อนลบออกจากระบบ
+              </div>
+
+              <div className="field">
+                <label className="label">รหัส PIN เดิมของบัญชีนี้</label>
+                <input
+                  id="delete-staff-pin-input"
+                  type="password"
+                  inputMode="numeric"
+                  autoFocus
+                  required
+                  className="input mono"
+                  placeholder="กรอกรหัส PIN เดิม (4–8 หลัก)"
+                  value={deleteStaffPin}
+                  onChange={(e) => {
+                    setDeleteStaffPin(e.target.value.replace(/[^0-9]/g, ""));
+                    if (deleteStaffError) setDeleteStaffError("");
+                  }}
+                />
+              </div>
+
+              {deleteStaffError && (
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    color: "var(--danger)",
+                    fontWeight: 600,
+                  }}
+                >
+                  {deleteStaffError}
+                </div>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={deletingStaff}
+                onClick={() => {
+                  setDeleteStaffTarget(null);
+                  setDeleteStaffPin("");
+                  setDeleteStaffError("");
+                }}
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                id="confirm-delete-staff-btn"
+                className="btn btn-danger"
+                disabled={deletingStaff || !deleteStaffPin.trim()}
+              >
+                <Trash2 size={14} />
+                {deletingStaff ? "กำลังตรวจสอบ..." : "ยืนยันลบบัญชี"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
