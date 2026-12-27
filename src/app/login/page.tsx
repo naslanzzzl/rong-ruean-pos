@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Store,
 } from "lucide-react";
+import { resolveAssetUrl } from "@/lib/cloud-config";
 import { canAccessRoute, defaultHomeForSession } from "@/lib/permissions";
 import type { StaffRole } from "@/lib/types";
 
@@ -150,44 +151,52 @@ function LoginInner() {
           style={{
             background: "var(--bg-espresso)",
             color: "#fdf8f2",
-            padding: "22px 24px",
+            padding: "26px 24px 22px",
             display: "flex",
+            flexDirection: "column",
             alignItems: "center",
-            justifyContent: "space-between",
+            textAlign: "center",
+            gap: 10,
+            position: "relative",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <div
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: 11,
-                background: logoUrl ? "#ffffff" : "rgba(255,255,255,0.12)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                overflow: "hidden",
-                flexShrink: 0,
-              }}
-            >
-              {logoUrl ? (
-                <img
-                  src={logoUrl}
-                  alt={shopName}
-                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                />
-              ) : (
-                <Coffee size={22} />
-              )}
-            </div>
-            <div>
-              <h1 style={{ fontSize: 19, fontWeight: 700, lineHeight: 1.2 }}>
-                {shopName} POS
-              </h1>
-              <div style={{ fontSize: 12, opacity: 0.82 }}>{shopSubtitle}</div>
+          <Lock
+            size={18}
+            style={{ position: "absolute", top: 16, right: 16, opacity: 0.55 }}
+          />
+          <div
+            style={{
+              width: 78,
+              height: 78,
+              borderRadius: 18,
+              background: logoUrl ? "#ffffff" : "rgba(255,255,255,0.14)",
+              border: "2px solid rgba(255,255,255,0.28)",
+              boxShadow: "0 8px 20px rgba(0,0,0,0.22)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              overflow: "hidden",
+              flexShrink: 0,
+            }}
+          >
+            {logoUrl ? (
+              <img
+                src={resolveAssetUrl(logoUrl)}
+                alt={shopName}
+                style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+              />
+            ) : (
+              <Coffee size={34} />
+            )}
+          </div>
+          <div>
+            <h1 style={{ fontSize: 21, fontWeight: 700, lineHeight: 1.25 }}>
+              {shopName}
+            </h1>
+            <div style={{ fontSize: 12.5, opacity: 0.82, marginTop: 2 }}>
+              {shopSubtitle}
             </div>
           </div>
-          <Lock size={20} style={{ opacity: 0.75 }} />
         </div>
 
         <div style={{ padding: "20px 24px", display: "flex", flexDirection: "column", gap: 16 }}>
@@ -346,25 +355,6 @@ function LoginInner() {
             <KeyRound size={17} />
             {submitting ? "กำลังตรวจสอบสิทธิ์..." : "เข้าสู่ระบบด้วย PIN"}
           </button>
-
-          <div
-            style={{
-              padding: "10px 12px",
-              borderRadius: 10,
-              background: "#faf7f2",
-              border: "1px dashed var(--border-strong)",
-              fontSize: 12,
-              color: "var(--ink-secondary)",
-              lineHeight: 1.5,
-            }}
-          >
-            <strong>รหัส PIN เริ่มต้น (เปลี่ยนได้ที่หน้าหลังบ้าน):</strong>
-            <div className="mono" style={{ marginTop: 3 }}>
-              • เจ้าของร้าน (Admin ทุกหน้า): <strong>9999</strong>
-              <br />• แคชเชียร์ (POS + โต๊ะ + ครัว): <strong>1111</strong>
-              <br />• ทีมครัว/บาร์น้ำ (เฉพาะจอ KDS): <strong>2222</strong>
-            </div>
-          </div>
         </div>
       </div>
     </div>
